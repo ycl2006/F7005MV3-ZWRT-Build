@@ -440,7 +440,7 @@ jobs:
           echo "===== 7. Verify LuCI themes ====="
 
           grep -q '^CONFIG_PACKAGE_luci-theme-vantage=y$' .config
-          grep -q '^CONFIG_PACKAGE_luci-i18n-vantage-theme-zh-cn=y$'
+          grep -q '^CONFIG_PACKAGE_luci-i18n-vantage-theme-zh-cn=y$' .config
 
           OTHER_THEMES="$(
             grep -E '^CONFIG_PACKAGE_luci-theme-[^=]+=y$' .config \
