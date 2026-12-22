@@ -337,16 +337,37 @@ jobs:
           test -s .config
           test -s tmp/.config-package.in
 
+         
+
           # ------------------------------------------
           # 3. 验证设备型号
           # ------------------------------------------
           echo "===== 3. Verify target device ====="
 
-          grep -Fqx 'CONFIG_TARGET_zte=y' .config
-          grep -Fqx 'CONFIG_TARGET_zte_zx279133=y' .config
-          grep -Fqx 'CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005mv3=y' .config
+          echo "===== Target configuration after make defconfig ====="
+
+          grep -E '^CONFIG_TARGET_(zte|BOARD|SUBTARGET|PROFILE)' .config || true
+
+          echo "===== Check required target symbols ====="
+
+          for symbol in \
+            'CONFIG_TARGET_zte=y' \
+            'CONFIG_TARGET_zte_zx279133=y' \
+            'CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005mv3=y'
+          do
+            if grep -Fqx "$symbol" .config; then
+              echo "OK: $symbol"
+            else
+              echo "ERROR: Missing target configuration: $symbol"
+              echo "===== Actual target configuration ====="
+              grep -E '^CONFIG_TARGET_' .config || true
+              exit 1
+            fi
+          done
 
           echo "SUCCESS: F7005MV3 target verified."
+
+
 
           # ------------------------------------------
           # 4. 检查 Vantage 和自动重启
