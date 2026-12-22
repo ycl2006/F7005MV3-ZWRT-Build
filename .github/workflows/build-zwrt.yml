@@ -470,14 +470,15 @@ jobs:
 
           echo "SUCCESS: F7005MV3 target verified."
 
+
           # ------------------------------------------
-          # 4. 检查 Vantage 
+          # 4. 检查 Vantage
           # ------------------------------------------
-          echo "===== 4. Verify Vantage  ====="
+          echo "===== 4. Verify Vantage ====="
 
           for pkg in \
             luci-theme-vantage \
-            luci-i18n-vantage-theme-zh-cn \
+            luci-i18n-vantage-theme-zh-cn
           do
             if ! grep -Fqx "CONFIG_PACKAGE_${pkg}=y" .config; then
               echo "ERROR: Package missing or disabled: ${pkg}"
@@ -486,6 +487,7 @@ jobs:
 
             echo "OK: ${pkg}"
           done
+
 
           # ------------------------------------------
           # 5. 清理其他 LuCI 主题
