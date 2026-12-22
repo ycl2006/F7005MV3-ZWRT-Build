@@ -450,6 +450,47 @@ jobs:
         run: |
           set -euo pipefail
 
+          # 保存本步骤全部输出，避免 GitHub 网页日志截断造成信息丢失
+          exec > >(tee -a "$GITHUB_WORKSPACE/build-firmware-full.log") 2>&1
+
+          export CCACHE_DIR="$GITHUB_WORKSPACE/.ccache"
+          ccache -M 5G
+
+          echo "===== Prepare host tools ====="
+
+          make tools/install -j"$(nproc)" V=s
+
+          if [ ! -x staging_dir/host/bin/sed ]; then
+            echo "ERROR: Host sed is missing!"
+            find staging_dir/host -name sed -type f -print || true
+            exit 1
+          fi
+
+          echo "SUCCESS: Host sed is ready."
+
+          echo "===== Build autoreboot package separately ====="
+
+          make package/luci-app-autoreboot/compile V=s
+
+          echo "===== Verify autoreboot APK ====="
+
+          mapfile -t APK_FILES < <(
+            find bin/packages -type f \
+              -name 'luci-app-autoreboot*.apk' \
+              -print
+          )
+
+          if [ "${#APK_FILES[@]}" -eq 0 ]; then
+            echo "ERROR: Autoreboot APK was not generated."
+            exit 1
+          fi
+
+          printf '%s\n' "${APK_FILES[@]}"
+
+          echo "===== Build complete firmware ====="
+
+          make -j"$(nproc)" V=s 2>&1 | tee ../build.log
+
                     export CCACHE_DIR="$GITHUB_WORKSPACE/.ccache"
           ccache -M 5G
 
@@ -579,7 +620,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          exec > >(tee -a "$GITHUB_WORKSPACE/build-firmware-full.log") 2>&1
           
           SOURCE="zwrt/bin/targets/zte/zx279133"
           SYSUPGRADE_SOURCE="zwrt-zte-zx279133-zte_f7005mv3-squashfs-sysupgrade.bin"
