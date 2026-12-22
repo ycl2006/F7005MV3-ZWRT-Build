@@ -325,7 +325,7 @@ jobs:
           df -h > diagnostics/disk-space.txt
           ccache -s > diagnostics/ccache.txt 2>&1 || true
 
-      # 19. 检查并收集指定固件
+      # 19. 检查并收集指定固件，加入版本号
       - name: Collect firmware
         if: success()
         shell: bash
@@ -334,24 +334,41 @@ jobs:
 
           SOURCE="zwrt/bin/targets/zte/zx279133"
 
-          SYSUPGRADE="zwrt-zte-zx279133-zte_f7005mv3-squashfs-sysupgrade.bin"
-          INITRAMFS="zwrt-zte-zx279133-zte_f7005mv3-initramfs.itb"
+          SHORT_COMMIT="${{ needs.check-upstream.outputs.short_commit }}"
+
+          VERSION_NUMBER="$(
+            sed -n 's/^CONFIG_VERSION_NUMBER="\([^"]*\)"/\1/p' \
+              zwrt/.config | head -n1
+          )"
+
+          VERSION_NUMBER="${VERSION_NUMBER:-25.12-SNAPSHOT}"
+
+          VERSION="25.12-SNAPSHOT-r0-${SHORT_COMMIT}"
+
+          SYSUPGRADE_SOURCE="zwrt-zte-zx279133-zte_f7005mv3-squashfs-sysupgrade.bin"
+          INITRAMFS_SOURCE="zwrt-zte-zx279133-zte_f7005mv3-initramfs.itb"
+
+          SYSUPGRADE="zwrt-${VERSION}-zte-zx279133-zte_f7005mv3-squashfs-sysupgrade.bin"
+          INITRAMFS="zwrt-${VERSION}-zte-zx279133-zte_f7005mv3-initramfs.itb"
 
           mkdir -p firmware
 
           echo "===== Verify firmware files ====="
 
-          test -f "$SOURCE/$SYSUPGRADE"
-          test -f "$SOURCE/$INITRAMFS"
+          test -f "$SOURCE/$SYSUPGRADE_SOURCE"
+          test -f "$SOURCE/$INITRAMFS_SOURCE"
 
-          cp "$SOURCE/$SYSUPGRADE" firmware/
-          cp "$SOURCE/$INITRAMFS" firmware/
+          cp "$SOURCE/$SYSUPGRADE_SOURCE" "firmware/$SYSUPGRADE"
+          cp "$SOURCE/$INITRAMFS_SOURCE" "firmware/$INITRAMFS"
 
           cd firmware
 
           echo "===== Generate SHA256SUMS ====="
 
           sha256sum "$SYSUPGRADE" "$INITRAMFS" > sha256sums
+
+          echo "===== Firmware version ====="
+          echo "$VERSION"
 
           echo "===== Final release files ====="
           ls -lh
@@ -369,7 +386,7 @@ jobs:
           retention-days: 90
           if-no-files-found: error
 
-      # 21. 发布 GitHub Release
+           # 21. 发布 GitHub Release
       - name: Publish firmware release
         if: success()
         env:
@@ -380,11 +397,13 @@ jobs:
 
           DIR="firmware"
           SHORT_COMMIT="${{ needs.check-upstream.outputs.short_commit }}"
+          VERSION="25.12-SNAPSHOT-r0-${SHORT_COMMIT}"
+
           TAG="zwrt-$(date -u +%Y%m%d-%H%M)-run${GITHUB_RUN_NUMBER}"
 
           FILES=(
-            "$DIR/zwrt-zte-zx279133-zte_f7005mv3-squashfs-sysupgrade.bin"
-            "$DIR/zwrt-zte-zx279133-zte_f7005mv3-initramfs.itb"
+            "$DIR/zwrt-${VERSION}-zte-zx279133-zte_f7005mv3-squashfs-sysupgrade.bin"
+            "$DIR/zwrt-${VERSION}-zte-zx279133-zte_f7005mv3-initramfs.itb"
             "$DIR/sha256sums"
           )
 
@@ -399,6 +418,7 @@ jobs:
             --title "ZWRT-F7005MV3 (${SHORT_COMMIT})" \
             --notes "F7005MV3 ZWRT 自动编译固件。
 
+          Firmware version: ${VERSION}
           Upstream commit: $(cat zwrt-commit.txt)
           Build run: ${GITHUB_RUN_NUMBER}
           Build time: $(date -u '+%Y-%m-%d %H:%M UTC')" \
