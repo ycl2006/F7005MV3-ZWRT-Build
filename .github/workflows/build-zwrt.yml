@@ -279,8 +279,7 @@ jobs:
 
           echo "===== Verify autoreboot package registration ====="
 
-          if ! grep -q 'config PACKAGE_luci-app-autoreboot' \
-            tmp/.config-package.in; then
+          if ! grep -q 'config PACKAGE_luci-app-autoreboot' tmp/.config-package.in; then
             echo "ERROR: Autoreboot package was not registered in Kconfig."
             exit 1
           fi
@@ -294,42 +293,50 @@ jobs:
 
           echo "OK: Autoreboot enabled."
 
+          # ------------------------------------------
+          # Remove all themes except Vantage
+          # ------------------------------------------
+
           echo "===== Remove all themes except Vantage ====="
 
-          KEEP_PACKAGES=(
-            "luci-theme-vantage"
-            "luci-i18n-vantage-theme-zh-cn"
-          )
+          clean_themes() {
+            local symbol
+            local pkg
 
-          THEME_SYMBOLS="$(
-            grep -E '^CONFIG_PACKAGE_(luci-theme-[^=]+|luci-i18n-[^=]*theme[^=]*)=y$' .config \
-              || true
-          )"
+            while IFS= read -r symbol; do
+              [ -n "$symbol" ] || continue
 
-          while IFS= read -r symbol; do
-            [ -n "$symbol" ] || continue
+              pkg="${symbol#CONFIG_PACKAGE_}"
 
-            pkg="${symbol#CONFIG_PACKAGE_}"
-            keep=false
+              case "$pkg" in
+                luci-theme-vantage|luci-i18n-vantage-theme-zh-cn)
+                  echo "KEEP: $pkg"
+                  ;;
+                *)
+                  echo "DISABLE: $pkg"
+                  sed -i "/^CONFIG_PACKAGE_${pkg}=y$/d" .config
+                  echo "# CONFIG_PACKAGE_${pkg} is not set" >> .config
+                  ;;
+              esac
+            done < <(
+              grep -E '^CONFIG_PACKAGE_(luci-theme-[^=]+|luci-i18n-[^=]*theme[^=]*)=y$' .config || true
+            )
+          }
 
-            for item in "${KEEP_PACKAGES[@]}"; do
-              if [ "$pkg" = "$item" ]; then
-                keep=true
-                break
-              fi
-            done
+          # First cleanup
+          clean_themes
 
-            if [ "$keep" = true ]; then
-              echo "KEEP: $pkg"
-            else
-              echo "DISABLE: $pkg"
-              sed -i "/^CONFIG_PACKAGE_${pkg}=y$/d" .config
-              echo "# CONFIG_PACKAGE_${pkg} is not set" >> .config
-            fi
-          done <<< "$THEME_SYMBOLS"
-
+          # Rebuild configuration
           echo "===== Rebuild configuration ====="
           make defconfig
+
+          # Second cleanup: remove themes restored by defconfig
+          echo "===== Final theme cleanup ====="
+          clean_themes
+
+          # ------------------------------------------
+          # Verify themes
+          # ------------------------------------------
 
           echo "===== Verify Vantage theme ====="
 
@@ -357,6 +364,10 @@ jobs:
 
           echo "SUCCESS: Only Vantage theme remains."
 
+          # ------------------------------------------
+          # Verify autoreboot
+          # ------------------------------------------
+
           echo "===== Verify autoreboot after defconfig ====="
 
           grep -q '^CONFIG_PACKAGE_luci-app-autoreboot=y$' .config || {
@@ -365,6 +376,10 @@ jobs:
           }
 
           echo "OK: Autoreboot remains enabled."
+
+          # ------------------------------------------
+          # Verify target
+          # ------------------------------------------
 
           echo "===== Target configuration ====="
 
@@ -375,6 +390,10 @@ jobs:
           grep -q '^CONFIG_TARGET_zte=y$' .config
           grep -q '^CONFIG_TARGET_zte_zx279133=y$' .config
           grep -q '^CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005mv3=y$' .config
+
+          # ------------------------------------------
+          # Verify custom packages
+          # ------------------------------------------
 
           echo "===== Verify custom packages ====="
 
@@ -414,7 +433,6 @@ jobs:
           fi
 
           echo "===== Device configuration verified ====="
-
 
       # 15. 下载编译所需源码包
       - name: Download source packages
