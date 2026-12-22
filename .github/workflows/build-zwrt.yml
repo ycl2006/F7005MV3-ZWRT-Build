@@ -246,10 +246,6 @@ jobs:
 
           echo "Autoreboot source verified."
     
-
-
-    
-
       # 12. 更新和安装软件源
       - name: Update and install feeds
         working-directory: zwrt
@@ -260,25 +256,26 @@ jobs:
           echo "===== Update all feeds ====="
           ./scripts/feeds update -a
 
-          echo "===== Install all feeds ====="
-          ./scripts/feeds install -a
+          echo "===== Verify Vantage feed index ====="
+          ./scripts/feeds list -r vantage | tee /tmp/vantage-feed-list.txt
 
-          echo "===== Install Vantage theme explicitly ====="
+          if ! grep -Eq '^luci-theme-vantage[[:space:]]' /tmp/vantage-feed-list.txt; then
+            echo "ERROR: Vantage theme missing from feed index."
+            exit 1
+          fi
+
+          echo "===== Install Vantage from selected feed ====="
           ./scripts/feeds install -p vantage luci-theme-vantage
 
-          echo "===== Verify Vantage source ====="
-          test -s feeds/vantage/luci-theme-vantage/Makefile
+          echo "===== Install remaining feeds ====="
+          ./scripts/feeds install -a
 
           echo "===== Verify Vantage installation ====="
+          test -s feeds/vantage/luci-theme-vantage/Makefile
           test -s package/feeds/vantage/luci-theme-vantage/Makefile
 
-          echo "===== Verify Vantage package declaration ====="
-          grep -n 'PKG_NAME:=luci-theme-vantage' \
-            package/feeds/vantage/luci-theme-vantage/Makefile
-
-          echo "Vantage feed installation successful."
-
-
+          echo "SUCCESS: Vantage feed installed."
+          
       # 13. 检查自定义软件包源码
       - name: Verify custom packages
         working-directory: zwrt
