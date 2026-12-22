@@ -180,7 +180,8 @@
 - **[OpenAppFilter](https://github.com/destan19/OpenAppFilter)**：提供应用识别规则来源。本项目基于 `feature3.0_cn_20260410-free (v26.4.10)` 规则进行适配，并转换为 F7005 ZTE NPU-SQM v5 使用的 `custom_oaf.cfg` 格式。
 - **[Vantage LuCI Theme](https://github.com/anothaDev/luci-theme-vantage)**：提供 LuCI 界面主题。
 - **[luci-app-autoreboot](https://github.com/f8q8/luci-app-autoreboot)**：提供 LuCI 自动重启插件。
-
+- **[Nattsu39 / ZWRT-builder](https://github.com/Nattsu39/ZWRT-builder)**：提供 ZWRT 预编译 APK 软件包及软件源支持。本项目引用其 APK 软件源，并预置对应的软件源配置和签名公钥。
+ 
 感谢所有开源项目的开发者、维护者及社区贡献者。
 
 本项目仅对相关源码、配置及规则进行适配和集成，原项目的版权及许可协议仍归其原作者所有。相关内容请遵循各自项目的开源许可协议。
