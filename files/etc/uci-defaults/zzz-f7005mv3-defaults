@@ -13,6 +13,16 @@ uci commit luci
 uci set network.lan.ipaddr='192.168.0.1'
 uci commit network
 
-logger -t f7005mv3-defaults "LAN address set to 192.168.0.1"
+# Configure firmware update repository
+if uci -q get fwupdate.main >/dev/null; then
+    uci set fwupdate.main.repo='ycl2006/F7005MV3-ZWRT-Build'
+    uci set fwupdate.main.auto_check='1'
+    uci commit fwupdate
+    logger -t f7005mv3-defaults "Firmware update repository configured"
+else
+    logger -t f7005mv3-defaults "fwupdate configuration not found"
+fi
+
+logger -t f7005mv3-defaults "Defaults applied successfully"
 
 exit 0
