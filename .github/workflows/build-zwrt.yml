@@ -2,18 +2,74 @@
 name: F7005MV3 ZWRT Build
 
 'on':
+  # 手动编译
   workflow_dispatch:
 
+  # 每30分钟检查一次上游更新
+  schedule:
+    - cron: '7,37 * * * *'
+    
 permissions:
-  contents: read
+  contents: write
+  actions: write
 
 concurrency:
   group: f7005mv3-build
   cancel-in-progress: false
 
 jobs:
+  check-upstream:
+    name: Check upstream ZWRT updates
+    runs-on: ubuntu-24.04
+    outputs:
+      should_build: ${{ steps.compare.outputs.should_build }}
+      commit: ${{ steps.compare.outputs.commit }}
+
+    steps:
+      - name: Checkout build configuration
+        uses: actions/checkout@v6.0.3
+        with:
+          ref: main
+          fetch-depth: 1
+
+      - name: Compare upstream commit
+        id: compare
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          UPSTREAM_COMMIT="$(git ls-remote \
+            https://github.com/fxfall/ZWRT.git \
+            refs/heads/next | awk '{print $1}')"
+
+          if [ -z "$UPSTREAM_COMMIT" ]; then
+            echo "ERROR: Cannot get upstream commit"
+            exit 1
+          fi
+
+          LAST_COMMIT=""
+          if [ -f .zwrt-last-successful-commit ]; then
+            LAST_COMMIT="$(cat .zwrt-last-successful-commit)"
+          fi
+
+          echo "Upstream: $UPSTREAM_COMMIT"
+          echo "Last successful: ${LAST_COMMIT:-none}"
+
+          echo "commit=$UPSTREAM_COMMIT" >> "$GITHUB_OUTPUT"
+
+          if [ "$GITHUB_EVENT_NAME" != "schedule" ] || \
+             [ "$UPSTREAM_COMMIT" != "$LAST_COMMIT" ]; then
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            echo "New version detected or manual build requested."
+          else
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+            echo "No upstream update. Build skipped."
+          fi
+
   build:
     name: Build F7005MV3
+    needs: check-upstream
+    if: needs.check-upstream.outputs.should_build == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 360
 
@@ -71,12 +127,20 @@ jobs:
 
       # 6. 下载 ZWRT 源码
       - name: Clone ZWRT next
+        env:
+          ZWRT_COMMIT: ${{ needs.check-upstream.outputs.commit }}
         run: |
-          git clone --depth=1 --branch next \
-            https://github.com/fxfall/ZWRT.git zwrt
-          cd zwrt
-          git rev-parse HEAD | tee ../zwrt-commit.txt
+          set -euo pipefail
 
+          git clone --no-checkout \
+            https://github.com/fxfall/ZWRT.git zwrt
+
+          cd zwrt
+          git fetch --depth=1 origin "$ZWRT_COMMIT"
+          git checkout --detach FETCH_HEAD
+
+          git rev-parse HEAD | tee ../zwrt-commit.txt
+          
       # 7. 准备固件自定义文件
       - name: Prepare custom firmware files
         working-directory: zwrt
@@ -252,7 +316,7 @@ jobs:
         with:
           name: F7005MV3-ZWRT-${{ github.run_number }}
           path: firmware/
-          retention-days: 14
+          retention-days: 90
           if-no-files-found: error
 
       # 21. 上传诊断资料
@@ -262,6 +326,98 @@ jobs:
         with:
           name: F7005MV3-Diagnostics-${{ github.run_number }}
           path: diagnostics/
-          retention-days: 7
+          retention-days: 90
           if-no-files-found: ignore
+          
+      - name: Save successful upstream commit
+        if: success()
+        run: |
+          set -euo pipefail
 
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          cp zwrt-commit.txt .zwrt-last-successful-commit
+
+          git add .zwrt-last-successful-commit
+
+          if git diff --cached --quiet; then
+            echo "Commit record unchanged."
+          else
+            git commit -m "chore: update last successful ZWRT commit"
+            git push origin HEAD:main
+          fi
+          
+    # 22. 旧固件记录清理
+  cleanup:
+    name: Cleanup old builds and records
+    needs: [check-upstream, build]
+    if: always() && needs.check-upstream.result == 'success'
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Keep latest 5 firmware builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "===== Find workflow runs ====="
+
+          mapfile -t RUNS < <(
+            gh api --paginate \
+              "repos/${GITHUB_REPOSITORY}/actions/workflows/build-zwrt.yml/runs?per_page=100&status=completed" \
+              --jq '.workflow_runs[] | [.id, .created_at] | @tsv'
+          )
+
+          declare -A KEEP
+          KEEP_COUNT=0
+
+          echo "===== Find latest 5 firmware builds ====="
+
+          for entry in "${RUNS[@]}"; do
+            IFS=$'\t' read -r RUN_ID CREATED_AT <<< "$entry"
+
+            # 正在运行的任务暂不删除
+            if [[ "$RUN_ID" == "$GITHUB_RUN_ID" ]]; then
+              echo "CURRENT: $RUN_ID"
+            fi
+
+            HAS_FIRMWARE="$(
+              gh api \
+                "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/artifacts?per_page=100" \
+                --jq '[.artifacts[].name | select(startswith("F7005MV3-ZWRT-"))] | length > 0'
+            )"
+
+            if [ "$HAS_FIRMWARE" = "true" ]; then
+              if [ "$KEEP_COUNT" -lt 5 ]; then
+                KEEP["$RUN_ID"]=1
+                KEEP_COUNT=$((KEEP_COUNT + 1))
+                echo "KEEP: $RUN_ID ($CREATED_AT)"
+              fi
+            fi
+          done
+
+          echo "===== Delete old workflow records ====="
+
+          for entry in "${RUNS[@]}"; do
+            IFS=$'\t' read -r RUN_ID CREATED_AT <<< "$entry"
+
+            # 绝不删除当前正在执行的任务
+            if [[ "$RUN_ID" == "$GITHUB_RUN_ID" ]]; then
+              continue
+            fi
+
+            if [[ -n "${KEEP[$RUN_ID]+yes}" ]]; then
+              continue
+            fi
+
+            echo "DELETE: $RUN_ID ($CREATED_AT)"
+
+            gh api --method DELETE \
+              "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}"
+          done
+
+          echo "===== Cleanup completed ====="
+          echo "Retained firmware builds: $KEEP_COUNT"
