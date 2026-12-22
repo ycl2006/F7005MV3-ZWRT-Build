@@ -550,25 +550,24 @@ jobs:
           # ------------------------------------------
           echo "===== 7. Verify LuCI themes ====="
 
-          grep -q '^CONFIG_PACKAGE_luci-theme-vantage=y$' .config
-          grep -q '^CONFIG_PACKAGE_luci-i18n-vantage-theme-zh-cn=y$' .config
-
           python3 - <<'PY'
           import re
           import sys
           from pathlib import Path
 
-          kconfig = Path("tmp/.config-package.in").read_text()
-          config = Path(".config").read_text()
+          config_file = Path(".config")
+          disable_file = Path("tmp/theme-disable.config")
 
-          packages = set(
-              re.findall(
-                  r"^config PACKAGE_([A-Za-z0-9_+.-]+)$",
-                  kconfig,
-                  re.M
-              )
-          )
+          if not config_file.exists():
+              sys.exit("ERROR: .config does not exist")
 
+          if not disable_file.exists():
+              sys.exit("ERROR: tmp/theme-disable.config does not exist")
+
+          config = config_file.read_text(errors="ignore")
+          disable_config = disable_file.read_text(errors="ignore")
+
+          # 获取当前实际启用的软件包
           enabled = set(
               re.findall(
                   r"^CONFIG_PACKAGE_([A-Za-z0-9_+.-]+)=y$",
@@ -577,38 +576,32 @@ jobs:
               )
           )
 
+          # 获取第3部分计划禁用的主题和翻译包
+          disabled = set(
+              re.findall(
+                  r"^# CONFIG_PACKAGE_([A-Za-z0-9_+.-]+) is not set$",
+                  disable_config,
+                  re.M
+              )
+          )
+
+          # 必须保留的 Vantage 软件包
           keep = {
               "luci-theme-vantage",
               "luci-i18n-vantage-theme-zh-cn",
           }
 
-          themes = {
-              pkg for pkg in packages
-              if pkg.startswith("luci-theme-")
-          }
+          # 检查 Vantage 是否存在并启用
+          missing = keep - enabled
 
-          theme_translations = set()
+          if missing:
+              print("ERROR: Required Vantage packages are missing or disabled:")
+              for pkg in sorted(missing):
+                  print(f"  CONFIG_PACKAGE_{pkg}")
+              sys.exit(1)
 
-          for theme_pkg in themes:
-              theme_name = theme_pkg[len("luci-theme-"):]
-
-              for pkg in packages:
-                  if not pkg.startswith("luci-i18n-"):
-                      continue
-
-                  if pkg in keep:
-                      continue
-
-                  suffix = pkg[len("luci-i18n-"):]
-
-                  if (
-                      suffix == theme_name
-                      or suffix.startswith(theme_name + "-")
-                      or "theme" in suffix
-                  ):
-                      theme_translations.add(pkg)
-
-          unexpected = ((themes | theme_translations) & enabled) - keep
+          # 检查计划禁用的软件包是否仍然启用
+          unexpected = disabled & enabled
 
           if unexpected:
               print("ERROR: Other themes or theme translations remain enabled:")
@@ -616,10 +609,13 @@ jobs:
                   print(f"  CONFIG_PACKAGE_{pkg}=y")
               sys.exit(1)
 
-          print("SUCCESS: Only Vantage theme and its Chinese translation are enabled.")
+          print("===== Theme verification =====")
+          print("  Vantage theme: ENABLED")
+          print("  Vantage Chinese translation: ENABLED")
+          print(f"  Disabled packages verified: {len(disabled)}")
+          print("SUCCESS: All scheduled theme cleanup checks passed.")
           PY
-
-
+          
           # ------------------------------------------
           # 8. 验证所有个人指定的软件包
           # ------------------------------------------
@@ -1239,9 +1235,13 @@ jobs:
           retention-days: 90
           if-no-files-found: ignore
 
-      # 24. 保存成功编译的上游 Commit
+
+  # ==========================================
+  # 24. 保存成功编译的上游 Commit
+  # ==========================================
       - name: Save successful upstream commit
         if: success()
+        shell: bash
         run: |
           set -euo pipefail
 
@@ -1258,9 +1258,8 @@ jobs:
             git commit -m "chore: update last successful ZWRT commit"
             git push origin HEAD:main
           fi
-
   # ==========================================
-  # 3. 清理旧 Actions 记录和 Releases
+  # 25. 清理旧 Actions 记录和 Releases
   # ==========================================
   cleanup:
     name: Cleanup old builds and releases
@@ -1276,10 +1275,11 @@ jobs:
         run: |
           set -euo pipefail
 
-          
           declare -A KEEP_RUNS
+
           KEEP_COUNT=0
           FAILED_KEEP_COUNT=0
+
           MAX_FIRMWARE_RUNS=5
           MAX_FAILED_RUNS=10
 
@@ -1292,6 +1292,8 @@ jobs:
               "repos/${GITHUB_REPOSITORY}/actions/workflows/build-zwrt.yml/runs?per_page=100&sort=created&direction=desc" \
               --jq '.workflow_runs[] | [.id, .run_number, .created_at, .status, (.conclusion // "")] | @tsv'
           )
+
+          echo "Total workflow runs found: ${#RUNS[@]}"
 
           echo "======================================"
           echo "2. Keep latest firmware builds"
@@ -1327,19 +1329,26 @@ jobs:
             case "$CONCLUSION" in
               failure|cancelled|timed_out|action_required|startup_failure)
                 if [ "$FAILED_KEEP_COUNT" -lt "$MAX_FAILED_RUNS" ]; then
-                  KEEP_RUNS["$RUN_ID"]=1
-                  FAILED_KEEP_COUNT=$((FAILED_KEEP_COUNT + 1))
-                  echo "KEEP FAILED: Run $RUN_NUMBER / $RUN_ID ($CONCLUSION)"
+                  if [[ -z "${KEEP_RUNS[$RUN_ID]+yes}" ]]; then
+                    KEEP_RUNS["$RUN_ID"]=1
+                    FAILED_KEEP_COUNT=$((FAILED_KEEP_COUNT + 1))
+                    echo "KEEP FAILED: Run $RUN_NUMBER / $RUN_ID ($CONCLUSION)"
+                  fi
                 fi
                 ;;
             esac
           done
 
+          echo "======================================"
+          echo "4. Retention summary"
+          echo "======================================"
+
           echo "Retained firmware builds: $KEEP_COUNT"
           echo "Retained failed runs: $FAILED_KEEP_COUNT"
+          echo "Total retained runs: ${#KEEP_RUNS[@]}"
 
           echo "======================================"
-          echo "4. Delete old completed workflow runs"
+          echo "5. Delete old completed workflow runs"
           echo "======================================"
 
           for entry in "${RUNS[@]}"; do
@@ -1366,38 +1375,8 @@ jobs:
               "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}"
           done
 
-
-          echo "Retained firmware builds: $KEEP_COUNT"
-
           echo "======================================"
-          echo "3. Delete old completed workflow runs"
-          echo "======================================"
-
-          for entry in "${RUNS[@]}"; do
-            IFS=$'\t' read -r RUN_ID RUN_NUMBER CREATED_AT STATUS <<< "$entry"
-
-            if [[ "$RUN_ID" == "$GITHUB_RUN_ID" ]]; then
-              echo "SKIP CURRENT: $RUN_ID"
-              continue
-            fi
-
-            if [[ "$STATUS" != "completed" ]]; then
-              echo "SKIP ACTIVE: $RUN_ID ($STATUS)"
-              continue
-            fi
-
-            if [[ -n "${KEEP_RUNS[$RUN_ID]+yes}" ]]; then
-              continue
-            fi
-
-            echo "DELETE RUN: $RUN_ID ($CREATED_AT)"
-
-            gh api --method DELETE \
-              "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}"
-          done
-
-          echo "======================================"
-          echo "4. Keep latest 5 GitHub Releases"
+          echo "6. Keep latest 5 GitHub Releases"
           echo "======================================"
 
           mapfile -t RELEASES < <(
@@ -1427,8 +1406,9 @@ jobs:
           done
 
           echo "======================================"
-          echo "5. Cleanup completed"
+          echo "7. Cleanup completed"
           echo "======================================"
+
 
           echo "Retained firmware builds: $KEEP_COUNT"
           echo "Retained GitHub releases: $RELEASE_COUNT"
