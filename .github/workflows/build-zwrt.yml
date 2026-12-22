@@ -322,33 +322,109 @@ jobs:
           echo "F7005MV3 CONFIGURATION"
           echo "======================================"
 
+          
           test -s ../configs/f7005mv3.config
 
           # ------------------------------------------
-          # 1. 加载已经验证成功的完整配置
+          # 1. 生成 F7005MV3 设备基础配置
           # ------------------------------------------
-          echo "===== 1. Load F7005MV3 configuration ====="
+          echo "===== 1. Generate F7005MV3 target configuration ====="
 
-          cp ../configs/f7005mv3.config .config
+          cat > .config <<'EOF'
+          CONFIG_TARGET_zte=y
+          CONFIG_TARGET_zte_zx279133=y
+          CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005mv3=y
+          EOF
 
-          echo "===== 2. Generate configuration ====="
           make defconfig
 
           test -s .config
           test -s tmp/.config-package.in
 
-         
+          echo "===== Verify initial ZTE target ====="
+
+          grep -E '^CONFIG_TARGET_(zte|BOARD|SUBTARGET|PROFILE)' .config
+
+          for symbol in \
+            'CONFIG_TARGET_zte=y' \
+            'CONFIG_TARGET_zte_zx279133=y' \
+            'CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005mv3=y'
+          do
+            grep -Fqx "$symbol" .config || {
+              echo "ERROR: Initial F7005MV3 target generation failed."
+              grep -E '^CONFIG_TARGET_' .config || true
+              exit 1
+            }
+
+            echo "OK: $symbol"
+          done
 
           # ------------------------------------------
-          # 3. 验证设备型号
+          # 2. 合并个人软件包配置
+          # 不覆盖已经生成的设备目标
           # ------------------------------------------
-          echo "===== 3. Verify target device ====="
+          echo "===== 2. Merge personal package configuration ====="
 
-          echo "===== Target configuration after make defconfig ====="
+          python3 - <<'PY'
+          from pathlib import Path
 
-          grep -E '^CONFIG_TARGET_(zte|BOARD|SUBTARGET|PROFILE)' .config || true
+          base = Path(".config")
+          fragment = Path("../configs/f7005mv3.config")
 
-          echo "===== Check required target symbols ====="
+          def get_symbol(line):
+              line = line.rstrip("\n")
+
+              if line.startswith("# CONFIG_") and line.endswith(" is not set"):
+                  return line[2:].split(" is not set", 1)[0]
+
+              if line.startswith("CONFIG_") and "=" in line:
+                  return line.split("=", 1)[0]
+
+              return None
+
+          lines = base.read_text().splitlines()
+          updates = {}
+
+          for line in fragment.read_text().splitlines():
+              symbol = get_symbol(line)
+
+              if not symbol:
+                  continue
+
+              if symbol.startswith("CONFIG_TARGET_"):
+                  print(f"Preserving generated target: {symbol}")
+                  continue
+
+              updates[symbol] = line
+
+          lines = [
+              line for line in lines
+              if get_symbol(line) not in updates
+          ]
+
+          lines.extend(updates.values())
+
+          base.write_text("\n".join(lines) + "\n")
+
+          print(f"Merged {len(updates)} configuration entries.")
+          print("Device target configuration preserved.")
+          PY
+
+          # ------------------------------------------
+          # 3. 同步合并后的配置
+          # ------------------------------------------
+          echo "===== 3. Synchronize merged configuration ====="
+
+          make defconfig
+
+          test -s .config
+
+          # ------------------------------------------
+          # 4. 最终验证 F7005MV3 设备目标
+          # ------------------------------------------
+          echo "===== 4. Verify final F7005MV3 target ====="
+
+          grep -E '^CONFIG_TARGET_(zte|BOARD|SUBTARGET|PROFILE)' .config
 
           for symbol in \
             'CONFIG_TARGET_zte=y' \
@@ -358,16 +434,13 @@ jobs:
             if grep -Fqx "$symbol" .config; then
               echo "OK: $symbol"
             else
-              echo "ERROR: Missing target configuration: $symbol"
-              echo "===== Actual target configuration ====="
+              echo "ERROR: F7005MV3 target lost after merging."
               grep -E '^CONFIG_TARGET_' .config || true
               exit 1
             fi
           done
 
           echo "SUCCESS: F7005MV3 target verified."
-
-
 
           # ------------------------------------------
           # 4. 检查 Vantage 和自动重启
