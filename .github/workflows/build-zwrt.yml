@@ -22,7 +22,6 @@ jobs:
   check-upstream:
     name: Check upstream ZWRT updates
     runs-on: ubuntu-24.04
-
     outputs:
       should_build: ${{ steps.compare.outputs.should_build }}
       commit: ${{ steps.compare.outputs.commit }}
@@ -40,7 +39,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-
           UPSTREAM_COMMIT="$(git ls-remote \
             https://github.com/fxfall/ZWRT.git \
             refs/heads/next | awk '{print $1}')"
@@ -89,7 +87,6 @@ jobs:
       FORCE_UNSAFE_CONFIGURE: 1
 
     steps:
-
       # 1. 获取编译配置
       - name: Checkout build configuration
         uses: actions/checkout@v6.0.3
@@ -168,7 +165,6 @@ jobs:
 
           echo "===== Custom files ====="
           find files -type f
-
           test -f files/etc/apk/keys/public-key.pem
           test -f files/etc/apk/repositories.d/zwrt-builder.list
           test -f files/etc/uci-defaults/99-f7005mv3-defaults
@@ -225,7 +221,6 @@ jobs:
           echo "===== Autoreboot ====="
 
           test -f package/luci-app-autoreboot/Makefile
-
           grep -n 'define Package/luci-app-autoreboot' \
             package/luci-app-autoreboot/Makefile
 
@@ -239,7 +234,6 @@ jobs:
           make defconfig
 
           echo "===== Target configuration ====="
-
           grep -E \
             'CONFIG_TARGET_zte=|CONFIG_TARGET_zte_zx279133=|CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005mv3=' \
             .config
@@ -249,7 +243,6 @@ jobs:
           grep -q '^CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005mv3=y$' .config
 
           echo "===== Verify custom packages ====="
-
           for pkg in \
             luci-theme-vantage \
             luci-i18n-vantage-theme-zh-cn \
@@ -299,7 +292,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-
           export CCACHE_DIR="$GITHUB_WORKSPACE/.ccache"
           ccache -M 5G
 
@@ -316,7 +308,6 @@ jobs:
         if: always()
         run: |
           mkdir -p diagnostics
-
           cp zwrt-commit.txt diagnostics/ 2>/dev/null || true
           cp zwrt/.config diagnostics/ 2>/dev/null || true
           cp build.log diagnostics/ 2>/dev/null || true
@@ -325,7 +316,7 @@ jobs:
           df -h > diagnostics/disk-space.txt
           ccache -s > diagnostics/ccache.txt 2>&1 || true
 
-      # 19. 检查并收集指定固件，加入版本号
+      # 19. 检查并收集带版本号的固件
       - name: Collect firmware
         if: success()
         shell: bash
@@ -333,7 +324,6 @@ jobs:
           set -euo pipefail
 
           SOURCE="zwrt/bin/targets/zte/zx279133"
-
           SHORT_COMMIT="${{ needs.check-upstream.outputs.short_commit }}"
 
           VERSION_NUMBER="$(
@@ -341,34 +331,35 @@ jobs:
               zwrt/.config | head -n1
           )"
 
-          VERSION_NUMBER="${VERSION_NUMBER:-25.12-SNAPSHOT}"
+          if [ -z "$VERSION_NUMBER" ]; then
+            echo "ERROR: CONFIG_VERSION_NUMBER not found in zwrt/.config"
+            exit 1
+          fi
 
-          VERSION="25.12-SNAPSHOT-r0-${SHORT_COMMIT}"
+          VERSION="${VERSION_NUMBER}-r0-${SHORT_COMMIT}"
 
-          SYSUPGRADE_SOURCE="zwrt-zte-zx279133-zte_f7005mv3-squashfs-sysupgrade.bin"
-          INITRAMFS_SOURCE="zwrt-zte-zx279133-zte_f7005mv3-initramfs.itb"
+          SOURCE_SYSUPGRADE="zwrt-zte-zx279133-zte_f7005mv3-squashfs-sysupgrade.bin"
+          SOURCE_INITRAMFS="zwrt-zte-zx279133-zte_f7005mv3-initramfs.itb"
 
           SYSUPGRADE="zwrt-${VERSION}-zte-zx279133-zte_f7005mv3-squashfs-sysupgrade.bin"
           INITRAMFS="zwrt-${VERSION}-zte-zx279133-zte_f7005mv3-initramfs.itb"
 
           mkdir -p firmware
 
+          echo "===== Firmware version ====="
+          echo "$VERSION"
+
           echo "===== Verify firmware files ====="
+          test -f "$SOURCE/$SOURCE_SYSUPGRADE"
+          test -f "$SOURCE/$SOURCE_INITRAMFS"
 
-          test -f "$SOURCE/$SYSUPGRADE_SOURCE"
-          test -f "$SOURCE/$INITRAMFS_SOURCE"
-
-          cp "$SOURCE/$SYSUPGRADE_SOURCE" "firmware/$SYSUPGRADE"
-          cp "$SOURCE/$INITRAMFS_SOURCE" "firmware/$INITRAMFS"
+          cp "$SOURCE/$SOURCE_SYSUPGRADE" "firmware/$SYSUPGRADE"
+          cp "$SOURCE/$SOURCE_INITRAMFS" "firmware/$INITRAMFS"
 
           cd firmware
 
           echo "===== Generate SHA256SUMS ====="
-
           sha256sum "$SYSUPGRADE" "$INITRAMFS" > sha256sums
-
-          echo "===== Firmware version ====="
-          echo "$VERSION"
 
           echo "===== Final release files ====="
           ls -lh
@@ -386,7 +377,7 @@ jobs:
           retention-days: 90
           if-no-files-found: error
 
-           # 21. 发布 GitHub Release
+      # 21. 发布 GitHub Release
       - name: Publish firmware release
         if: success()
         env:
@@ -397,18 +388,35 @@ jobs:
 
           DIR="firmware"
           SHORT_COMMIT="${{ needs.check-upstream.outputs.short_commit }}"
-          VERSION="25.12-SNAPSHOT-r0-${SHORT_COMMIT}"
+
+          VERSION_NUMBER="$(
+            sed -n 's/^CONFIG_VERSION_NUMBER="\([^"]*\)"/\1/p' \
+              zwrt/.config | head -n1
+          )"
+
+          if [ -z "$VERSION_NUMBER" ]; then
+            echo "ERROR: CONFIG_VERSION_NUMBER not found in zwrt/.config"
+            exit 1
+          fi
+
+          VERSION="${VERSION_NUMBER}-r0-${SHORT_COMMIT}"
 
           TAG="zwrt-$(date -u +%Y%m%d-%H%M)-run${GITHUB_RUN_NUMBER}"
 
+          SYSUPGRADE="$DIR/zwrt-${VERSION}-zte-zx279133-zte_f7005mv3-squashfs-sysupgrade.bin"
+          INITRAMFS="$DIR/zwrt-${VERSION}-zte-zx279133-zte_f7005mv3-initramfs.itb"
+          SHA256SUMS="$DIR/sha256sums"
+
           FILES=(
-            "$DIR/zwrt-${VERSION}-zte-zx279133-zte_f7005mv3-squashfs-sysupgrade.bin"
-            "$DIR/zwrt-${VERSION}-zte-zx279133-zte_f7005mv3-initramfs.itb"
-            "$DIR/sha256sums"
+            "$SYSUPGRADE"
+            "$INITRAMFS"
+            "$SHA256SUMS"
           )
 
-          echo "===== Verify release files ====="
+          echo "===== Firmware version ====="
+          echo "$VERSION"
 
+          echo "===== Verify release files ====="
           for file in "${FILES[@]}"; do
             test -f "$file"
             ls -lh "$file"
@@ -574,6 +582,5 @@ jobs:
           echo "======================================"
           echo "5. Cleanup completed"
           echo "======================================"
-
           echo "Retained firmware builds: $KEEP_COUNT"
           echo "Retained GitHub releases: $RELEASE_COUNT"
