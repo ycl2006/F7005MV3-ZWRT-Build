@@ -897,12 +897,14 @@ jobs:
           # ------------------------------------------
           # 6. Custom package APK
           # ------------------------------------------
-
           echo "===== Custom package artifacts ====="
 
           if [ -d zwrt/bin/packages ]; then
-            
+            find zwrt/bin/packages -type f \
+              \( -name '*.apk' -o -name '*.ipk' \) \
+              -exec cp --parents {} "$DIAG_DIR/" \; 2>/dev/null || true
           fi
+
 
           # ------------------------------------------
           # 7. Build environment
