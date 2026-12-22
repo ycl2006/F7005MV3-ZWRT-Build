@@ -186,12 +186,7 @@ jobs:
           restore-keys: |
             zwrt-f7005-dl-${{ runner.os }}-
 
-      # 10. 添加 Vantage 主题源
-      - name: Add Vantage feed
-        run: |
-          echo 'src-git vantage https://github.com/anothaDev/luci-theme-vantage.git' \
-            >> zwrt/feeds.conf.default
-
+     
 
       # 11. 添加自动重启插件
       - name: Add autoreboot
@@ -240,44 +235,44 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
-      # 12.1 验证 Vantage feed 安装结果
-      - name: Verify Vantage feed installation
+     
+      # 12.1 下载并安装 Vantage 主题源码
+      - name: Install Vantage theme source
         working-directory: zwrt
         shell: bash
         run: |
           set -euo pipefail
 
-          echo "===== Vantage feed directory ====="
+          SRC="$RUNNER_TEMP/vantage-source"
+          DST="package/luci-theme-vantage"
 
-          if [ ! -d "feeds/vantage" ]; then
-            echo "ERROR: feeds/vantage does not exist"
-            exit 1
-          fi
+          echo "===== Clone official Vantage repository ====="
 
-          echo "===== Vantage theme Makefile ====="
+          git clone --depth=1 \
+            https://github.com/anothaDev/luci-theme-vantage.git \
+            "$SRC"
 
-          find feeds/vantage -type f -name Makefile -print
+          echo "===== Verify upstream theme files ====="
 
-          echo "===== Vantage package definition ====="
+          test -s "$SRC/luci-theme-vantage/Makefile"
+          test -s "$SRC/luci-theme-vantage/po/zh_Hans/vantage-theme.po"
 
-          grep -R -n -E \
-            'define Package/luci-theme-vantage|PKG_NAME.*luci-theme-vantage' \
-            feeds/vantage || true
+          grep -q '^PKG_NAME:=luci-theme-vantage$' \
+            "$SRC/luci-theme-vantage/Makefile"
 
-          echo "===== Installed package location ====="
+          echo "===== Install theme into OpenWrt package tree ====="
 
-          find package -type f -path '*luci-theme-vantage*/Makefile' -print
+          mkdir -p "$DST"
 
-          echo "===== Kconfig registration ====="
+          cp -a "$SRC/luci-theme-vantage/." "$DST/"
 
-          if grep -Fqx \
-            'config PACKAGE_luci-theme-vantage' \
-            tmp/.config-package.in; then
-            echo "OK: luci-theme-vantage is registered"
-          else
-            echo "ERROR: luci-theme-vantage is not registered"
-            exit 1
-          fi
+          echo "===== Verify installed theme ====="
+
+          test -s "$DST/Makefile"
+          test -s "$DST/po/zh_Hans/vantage-theme.po"
+
+          echo "Vantage theme source installed successfully."
+
           
       # 13. 检查自定义软件包源码
       - name: Verify custom packages
