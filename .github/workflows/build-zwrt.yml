@@ -240,6 +240,45 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
+      # 12.1 验证 Vantage feed 安装结果
+      - name: Verify Vantage feed installation
+        working-directory: zwrt
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "===== Vantage feed directory ====="
+
+          if [ ! -d "feeds/vantage" ]; then
+            echo "ERROR: feeds/vantage does not exist"
+            exit 1
+          fi
+
+          echo "===== Vantage theme Makefile ====="
+
+          find feeds/vantage -type f -name Makefile -print
+
+          echo "===== Vantage package definition ====="
+
+          grep -R -n -E \
+            'define Package/luci-theme-vantage|PKG_NAME.*luci-theme-vantage' \
+            feeds/vantage || true
+
+          echo "===== Installed package location ====="
+
+          find package -type f -path '*luci-theme-vantage*/Makefile' -print
+
+          echo "===== Kconfig registration ====="
+
+          if grep -Fqx \
+            'config PACKAGE_luci-theme-vantage' \
+            tmp/.config-package.in; then
+            echo "OK: luci-theme-vantage is registered"
+          else
+            echo "ERROR: luci-theme-vantage is not registered"
+            exit 1
+          fi
+          
       # 13. 检查自定义软件包源码
       - name: Verify custom packages
         working-directory: zwrt
