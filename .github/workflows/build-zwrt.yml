@@ -272,6 +272,7 @@ jobs:
 
           echo "Autoreboot package source verified."
 
+
       # 14. 配置 F7005MV3
       - name: Configure F7005MV3
         working-directory: zwrt
@@ -281,6 +282,66 @@ jobs:
 
           cp ../configs/f7005mv3.config .config
           make defconfig
+
+          echo "===== Remove all themes except Vantage ====="
+
+          KEEP_PACKAGES=(
+            "luci-theme-vantage"
+            "luci-i18n-vantage-theme-zh-cn"
+          )
+
+          while IFS= read -r symbol; do
+            [ -n "$symbol" ] || continue
+
+            pkg="${symbol#CONFIG_PACKAGE_}"
+            keep=false
+
+            for item in "${KEEP_PACKAGES[@]}"; do
+              if [ "$pkg" = "$item" ]; then
+                keep=true
+                break
+              fi
+            done
+
+            if [ "$keep" = true ]; then
+              echo "KEEP: $pkg"
+            else
+              echo "DISABLE: $pkg"
+              ./scripts/config --disable "PACKAGE_$pkg"
+            fi
+          done < <(
+            grep -E '^CONFIG_PACKAGE_(luci-theme-[^=]+|luci-i18n-[^=]*theme[^=]*)=y$' .config \
+              | cut -d= -f1
+          )
+
+          echo "===== Rebuild configuration ====="
+          make defconfig
+
+          echo "===== Verify themes ====="
+
+          grep -q '^CONFIG_PACKAGE_luci-theme-vantage=y$' .config || {
+            echo "ERROR: Vantage theme is missing!"
+            exit 1
+          }
+
+          grep -q '^CONFIG_PACKAGE_luci-i18n-vantage-theme-zh-cn=y$' .config || {
+            echo "ERROR: Vantage Chinese translation is missing!"
+            exit 1
+          }
+
+          OTHER_THEMES="$(
+            grep -E '^CONFIG_PACKAGE_(luci-theme-[^=]+|luci-i18n-[^=]*theme[^=]*)=y$' .config \
+              | grep -v -E '^CONFIG_PACKAGE_(luci-theme-vantage|luci-i18n-vantage-theme-zh-cn)=y$' \
+              || true
+          )"
+
+          if [ -n "$OTHER_THEMES" ]; then
+            echo "ERROR: Other themes are still enabled:"
+            echo "$OTHER_THEMES"
+            exit 1
+          fi
+
+          echo "SUCCESS: Only Vantage theme remains."
 
           echo "===== Target configuration ====="
 
