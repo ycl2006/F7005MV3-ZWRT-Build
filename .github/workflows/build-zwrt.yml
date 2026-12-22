@@ -542,7 +542,7 @@ jobs:
                   ):
                       theme_translations.add(pkg)
 
-             unexpected = ((themes | translations) & enabled) - keep
+          unexpected = ((themes | theme_translations) & enabled) - keep
 
           if unexpected:
               print("ERROR: Other themes or theme translations remain enabled:")
