@@ -172,7 +172,18 @@
 - [GitHub Releases 固件下载](https://github.com/ycl2006/F7005MV3-ZWRT-Build/releases)
 
 ---
+## 致谢
 
+本项目的开发与完善离不开以下开源项目及贡献者的支持，在此表示感谢：
+
+- **[ZWRT](https://github.com/fxfall/ZWRT)**：提供固件基础、设备适配及相关功能支持。
+- **[OpenAppFilter](https://github.com/destan19/OpenAppFilter)**：提供应用识别规则来源。本项目基于 `feature3.0_cn_20260410-free (v26.4.10)` 规则进行适配，并转换为 F7005 ZTE NPU-SQM v5 使用的 `custom_oaf.cfg` 格式。
+- **[Vantage LuCI Theme](https://github.com/anothaDev/luci-theme-vantage)**：提供 LuCI 界面主题。
+- **[luci-app-autoreboot](https://github.com/f8q8/luci-app-autoreboot)**：提供 LuCI 自动重启插件。
+
+感谢所有开源项目的开发者、维护者及社区贡献者。
+
+本项目仅对相关源码、配置及规则进行适配和集成，原项目的版权及许可协议仍归其原作者所有。相关内容请遵循各自项目的开源许可协议。
 <p align="center">
   <strong>F7005MV3 ZWRT Build</strong><br>
   <sub>Custom Firmware · Automated Build · NPU-SQM · OAF Rules</sub>
