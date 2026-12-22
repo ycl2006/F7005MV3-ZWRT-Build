@@ -1,0 +1,129 @@
+
+
+name: F7005MV3 ZWRT Build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: f7005mv3-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build F7005MV3
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      FORCE_UNSAFE_CONFIGURE: 1
+
+    steps:
+      - name: Checkout build configuration
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet
+          sudo rm -rf /usr/local/lib/android
+          sudo rm -rf /opt/ghc
+          df -h
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            ack antlr3 asciidoc autoconf automake autopoint \
+            binutils bison build-essential bzip2 ccache clang \
+            cmake cpio curl device-tree-compiler ecj fastjar flex \
+            gawk gettext gcc-multilib g++-multilib git gnutls-dev \
+            gperf haveged help2man intltool lib32gcc-s1 libc6-dev-i386 \
+            libelf-dev libglib2.0-dev libgmp3-dev libltdl-dev \
+            libmpc-dev libmpfr-dev libncurses-dev libpython3-dev \
+            libreadline-dev libssl-dev libtool libyaml-dev libz-dev \
+            lld llvm lrzsz msmtp nano ninja-build p7zip-full patch \
+            pkgconf python3 python3-pip python3-ply python3-docutils \
+            python3-pyelftools qemu-utils re2c rsync scons \
+            squashfs-tools subversion swig texinfo uglifyjs unzip \
+            wget xmlto xxd zlib1g-dev zstd
+
+      - name: Restore ccache
+        uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: zwrt-f7005-ccache-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: |
+            zwrt-f7005-ccache-${{ runner.os }}-
+
+      - name: Clone ZWRT next
+        run: |
+          git clone --depth=1 --branch next \
+            https://github.com/fxfall/ZWRT.git zwrt
+          cd zwrt
+          git rev-parse HEAD | tee ../zwrt-commit.txt
+
+      - name: Restore download cache
+        uses: actions/cache@v4
+        with:
+          path: zwrt/dl
+          key: zwrt-f7005-dl-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: |
+            zwrt-f7005-dl-${{ runner.os }}-
+
+      - name: Update and install feeds
+        working-directory: zwrt
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      - name: Configure F7005MV3
+        working-directory: zwrt
+        run: |
+          cp ../configs/f7005mv3.config .config
+          make defconfig
+
+          grep -E \
+            'CONFIG_TARGET_zte=|CONFIG_TARGET_zte_zx279133=|CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005mv3=' \
+            .config
+
+          grep -q '^CONFIG_TARGET_zte=y$' .config
+          grep -q '^CONFIG_TARGET_zte_zx279133=y$' .config
+          grep -q '^CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005mv3=y$' .config
+
+      - name: Download source packages
+        working-directory: zwrt
+        run: |
+          make download -j4
+
+      - name: Build firmware
+        working-directory: zwrt
+        run: |
+          export CCACHE_DIR="$GITHUB_WORKSPACE/.ccache"
+          ccache -M 5G
+          make -j$(nproc)
+
+      - name: Show ccache statistics
+        if: always()
+        run: |
+          ccache -s || true
+
+      - name: Collect firmware
+        if: success()
+        run: |
+          mkdir -p firmware
+          cp -a zwrt/bin/targets/zte/zx279133/. firmware/
+          find firmware -type f -maxdepth 3 -printf '%p %s bytes\n'
+          cp zwrt-commit.txt firmware/
+
+      - name: Upload firmware artifacts
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: F7005MV3-ZWRT-${{ github.run_number }}
+          path: firmware/
+          retention-days: 14
+          if-no-files-found: error
