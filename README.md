@@ -52,7 +52,6 @@
 ### LuCI 组件
 
 - Vantage LuCI 主题
-- 自动重启插件
 - 固件更新组件
 - ttyd
 - UPnP
