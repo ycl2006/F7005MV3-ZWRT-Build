@@ -123,7 +123,19 @@ jobs:
         run: |
           ./scripts/feeds update -a
           ./scripts/feeds install -a
+          
+      - name: Verify custom packages
+        working-directory: zwrt
+        run: |
+          echo "===== Vantage packages ====="
+          grep -R -n 'Package/luci-theme-vantage' package feeds 2>/dev/null || true
+          grep -R -n 'Package/luci-i18n-vantage-theme-zh-cn' package feeds 2>/dev/null || true
 
+          echo "===== Autoreboot package ====="
+          grep -R -n 'Package/luci-app-autoreboot' package/luci-app-autoreboot 2>/dev/null
+
+          test -f package/luci-app-autoreboot/Makefile
+          
       # 13. 配置 F7005MV3
       - name: Configure F7005MV3
         working-directory: zwrt
