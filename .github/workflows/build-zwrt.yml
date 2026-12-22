@@ -1,4 +1,4 @@
-
+```yaml
 name: F7005MV3 ZWRT Build
 
 on:
@@ -78,6 +78,8 @@ jobs:
       - name: Prepare custom firmware files
         working-directory: zwrt
         run: |
+          set -e
+
           mkdir -p files
           cp -a ../files/. files/
 
@@ -108,7 +110,8 @@ jobs:
       # 10. 添加 Vantage 主题源
       - name: Add Vantage feed
         run: |
-          echo 'src-git vantage https://github.com/anothaDev/luci-theme-vantage.git' >> zwrt/feeds.conf.default
+          echo 'src-git vantage https://github.com/anothaDev/luci-theme-vantage.git' \
+            >> zwrt/feeds.conf.default
 
       # 11. 添加自动重启插件
       - name: Add autoreboot
@@ -121,25 +124,35 @@ jobs:
       - name: Update and install feeds
         working-directory: zwrt
         run: |
+          set -e
           ./scripts/feeds update -a
           ./scripts/feeds install -a
-          
+
+      # 13. 检查自定义软件包
       - name: Verify custom packages
         working-directory: zwrt
         run: |
-          echo "===== Vantage packages ====="
-          grep -R -n 'Package/luci-theme-vantage' package feeds 2>/dev/null || true
-          grep -R -n 'Package/luci-i18n-vantage-theme-zh-cn' package feeds 2>/dev/null || true
+          set -e
 
-          echo "===== Autoreboot package ====="
-          grep -R -n 'Package/luci-app-autoreboot' package/luci-app-autoreboot 2>/dev/null
+          echo "===== Vantage theme ====="
+          find package feeds -name Makefile -print \
+            | grep -i vantage
 
+          grep -R -n 'define Package/luci-theme-vantage' \
+            package feeds
+
+          echo "===== Autoreboot ====="
           test -f package/luci-app-autoreboot/Makefile
-          
-      # 13. 配置 F7005MV3
+
+          grep -n 'define Package/luci-app-autoreboot' \
+            package/luci-app-autoreboot/Makefile
+
+      # 14. 配置 F7005MV3
       - name: Configure F7005MV3
         working-directory: zwrt
         run: |
+          set -e
+
           cp ../configs/f7005mv3.config .config
           make defconfig
 
@@ -154,56 +167,67 @@ jobs:
 
           echo "===== Custom package configuration ====="
           grep -E \
-            'CONFIG_PACKAGE_luci-theme-vantage=|CONFIG_PACKAGE_luci-app-autoreboot=' \
+            'CONFIG_PACKAGE_luci-theme-vantage=|CONFIG_PACKAGE_luci-i18n-vantage-theme-zh-cn=|CONFIG_PACKAGE_luci-app-autoreboot=' \
             .config
 
           grep -q '^CONFIG_PACKAGE_luci-theme-vantage=y$' .config
+          grep -q '^CONFIG_PACKAGE_luci-i18n-vantage-theme-zh-cn=y$' .config
           grep -q '^CONFIG_PACKAGE_luci-app-autoreboot=y$' .config
 
-      # 14. 下载编译所需源码包
+          echo "===== Device configuration verified ====="
+
+      # 15. 下载编译所需源码包
       - name: Download source packages
         working-directory: zwrt
         run: |
           make download -j4
 
-      # 15. 编译固件
+      # 16. 编译固件
       - name: Build firmware
         working-directory: zwrt
         shell: bash
         run: |
-          set -o pipefail
+          set -euo pipefail
+
           export CCACHE_DIR="$GITHUB_WORKSPACE/.ccache"
           ccache -M 5G
+
           make -j"$(nproc)" V=s 2>&1 | tee ../build.log
 
-      # 16. 显示缓存统计
+      # 17. 显示缓存统计
       - name: Show ccache statistics
         if: always()
         run: |
           ccache -s || true
 
-      # 17. 收集诊断资料
+      # 18. 收集诊断资料
       - name: Collect build information
         if: always()
         run: |
           mkdir -p diagnostics
+
           cp zwrt-commit.txt diagnostics/ 2>/dev/null || true
           cp zwrt/.config diagnostics/ 2>/dev/null || true
           cp build.log diagnostics/ 2>/dev/null || true
           cp zwrt/tmp/.config-package.in diagnostics/ 2>/dev/null || true
+
           df -h > diagnostics/disk-space.txt
           ccache -s > diagnostics/ccache.txt 2>&1 || true
 
-      # 18. 检查并收集固件
+      # 19. 检查并收集固件
       - name: Collect firmware
         if: success()
         run: |
+          set -e
+
           mkdir -p firmware
 
+          test -d zwrt/bin/targets/zte/zx279133
           cp -a zwrt/bin/targets/zte/zx279133/. firmware/
 
           echo "===== Firmware files ====="
-          find firmware -maxdepth 3 -type f -printf '%p %s bytes\n'
+          find firmware -maxdepth 3 -type f \
+            -printf '%p %s bytes\n'
 
           if ! find firmware -type f -name '*sysupgrade.bin' \
             -print -quit | grep -q .; then
@@ -218,7 +242,7 @@ jobs:
             | sort -z \
             | xargs -0 sha256sum > SHA256SUMS
 
-      # 19. 上传固件
+      # 20. 上传固件
       - name: Upload firmware artifacts
         if: success()
         uses: actions/upload-artifact@v4
@@ -228,7 +252,7 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-      # 20. 上传诊断资料
+      # 21. 上传诊断资料
       - name: Upload diagnostic artifacts
         if: always()
         uses: actions/upload-artifact@v4
@@ -237,3 +261,4 @@ jobs:
           path: diagnostics/
           retention-days: 7
           if-no-files-found: ignore
+```
