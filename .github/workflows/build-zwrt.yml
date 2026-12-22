@@ -150,6 +150,7 @@ jobs:
 
           git rev-parse HEAD | tee ../zwrt-commit.txt
 
+
       # 7. 准备自定义文件
       - name: Prepare custom firmware files
         working-directory: zwrt
@@ -167,6 +168,16 @@ jobs:
 
           test -f files/etc/apk/keys/public-key.pem
           test -f files/etc/apk/repositories.d/zwrt-builder.list
+
+          echo "===== Verify weekly reboot cron ====="
+
+          test -s files/etc/crontabs/root
+
+          grep -Fxq \
+            '0 5 * * 1 sleep 120 && /sbin/reboot' \
+            files/etc/crontabs/root
+
+          echo "Weekly reboot cron verified."
 
           echo "===== Custom files ====="
           find files -type f
