@@ -271,6 +271,77 @@ jobs:
 
           echo "Vantage feed installation successful."
 
+      # 12.1 将 LuCI 默认主题依赖替换为 Vantage
+      - name: Replace default LuCI theme dependency
+        working-directory: zwrt
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "===== Replace Bootstrap dependency with Vantage ====="
+
+          python3 - <<'PY'
+          from pathlib import Path
+
+          root = Path("feeds/luci/collections")
+          files = sorted(root.rglob("Makefile"))
+
+          if not files:
+              raise SystemExit("ERROR: LuCI collections directory is missing.")
+
+          changed = []
+
+          for path in files:
+              content = path.read_text(errors="replace")
+
+              if "+luci-theme-bootstrap" in content:
+                  updated = content.replace(
+                      "+luci-theme-bootstrap",
+                      "+luci-theme-vantage"
+                  )
+
+                  path.write_text(updated)
+                  changed.append(path)
+
+          print("===== Modified collection Makefiles =====")
+
+          for path in changed:
+              print(f"UPDATED: {path}")
+
+          if not changed:
+              already = [
+                  path for path in files
+                  if "+luci-theme-vantage" in path.read_text(
+                      errors="replace"
+                  )
+              ]
+
+              if already:
+                  print("Vantage dependency is already configured.")
+              else:
+                  raise SystemExit(
+                      "ERROR: No Bootstrap dependency found. "
+                      "Check LuCI collection Makefiles."
+                  )
+
+          print("===== Verify remaining Bootstrap dependencies =====")
+
+          remaining = []
+
+          for path in files:
+              if "+luci-theme-bootstrap" in path.read_text(
+                  errors="replace"
+              ):
+                  remaining.append(path)
+
+          if remaining:
+              for path in remaining:
+                  print(f"ERROR: Bootstrap dependency remains: {path}")
+              raise SystemExit(1)
+
+          print("SUCCESS: LuCI collection dependencies use Vantage.")
+          PY
+
           
       # 13. 检查自定义软件包源码
       - name: Verify custom packages
