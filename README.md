@@ -32,7 +32,7 @@
 | Vantage 主题 | 使用 Vantage LuCI 主题 |
 | 自动重启 | 集成 LuCI 自动重启插件 |
 | 固件更新 | 集成 LuCI 固件更新组件 |
-| OAF 规则 | 集成 F7005 NPU-SQM v5 自定义应用识别规则 |
+| OAF 规则 | 自行导入 F7005 NPU-SQM v5 自定义应用识别规则 |
 | APK 软件源 | 预置软件源配置及公钥 |
 | 常用工具 | 集成网络诊断及系统管理工具 |
 | 自动发布 | 编译完成后上传 Artifact 并创建 GitHub Release |
