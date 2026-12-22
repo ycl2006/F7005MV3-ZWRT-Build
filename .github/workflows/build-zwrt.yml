@@ -25,7 +25,10 @@ jobs:
       # 1. 获取自己的编译配置
       - name: Checkout build configuration
         uses: actions/checkout@v4
-
+        with:
+          ref: main
+          fetch-depth: 0
+          
       # 2. 清理 Runner 磁盘
       - name: Free disk space
         run: |
