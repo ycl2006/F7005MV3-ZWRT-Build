@@ -186,6 +186,27 @@ jobs:
           restore-keys: |
             zwrt-f7005-dl-${{ runner.os }}-
 
+
+      # 10. 添加 Vantage 官方软件源
+      - name: Add Vantage feed
+        working-directory: zwrt
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # OpenWrt 使用 feeds.conf；不存在时从默认配置创建
+          if [ ! -f feeds.conf ]; then
+            cp feeds.conf.default feeds.conf
+          fi
+
+          # 防止重复添加
+          if ! grep -qF 'src-git vantage https://github.com/anothaDev/luci-theme-vantage.git' feeds.conf; then
+            echo 'src-git vantage https://github.com/anothaDev/luci-theme-vantage.git' >> feeds.conf
+          fi
+
+          echo "===== Vantage feed configuration ====="
+          grep -n 'vantage' feeds.conf
+
      
 
       # 11. 添加自动重启插件
@@ -224,7 +245,7 @@ jobs:
           done
 
           echo "Autoreboot source verified."
-
+    
       # 12. 更新和安装软件源
       - name: Update and install feeds
         working-directory: zwrt
@@ -234,6 +255,13 @@ jobs:
 
           ./scripts/feeds update -a
           ./scripts/feeds install -a
+
+          # 确保 Vantage 主题进入 package 构建树
+          ./scripts/feeds install luci-theme-vantage
+
+          echo "===== Verify Vantage feed installation ====="
+          test -s feeds/vantage/luci-theme-vantage/Makefile
+          echo "Vantage theme Makefile found."
 
      
  
@@ -275,54 +303,6 @@ jobs:
 
           echo "Vantage theme installed successfully."
 
-
-      # 12.2 检查 Vantage 是否被 ZWRT 扫描
-      - name: Diagnose Vantage package scan
-        working-directory: zwrt
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          echo "===== 1. Check Vantage Makefile ====="
-          test -s package/luci-theme-vantage/Makefile
-
-          sed -n '1,65p' package/luci-theme-vantage/Makefile
-
-          echo "===== 2. Check LuCI build framework ====="
-
-          if [ ! -s feeds/luci/luci.mk ]; then
-            echo "ERROR: feeds/luci/luci.mk is missing"
-            exit 1
-          fi
-
-          echo "LuCI framework exists."
-
-          echo "===== 3. Regenerate package metadata ====="
-
-          make prepare-tmpinfo V=s
-
-          echo "===== 4. Search package metadata ====="
-
-          if grep -n -i 'luci-theme-vantage' tmp/.packageinfo; then
-            echo "Vantage found in package metadata."
-          else
-            echo "ERROR: Vantage missing from package metadata."
-          fi
-
-          echo "===== 5. Search Kconfig ====="
-
-          grep -n -A5 -B2 'PACKAGE_luci-theme-vantage' \
-            tmp/.config-package.in || true
-
-          echo "===== 6. Inspect package dump log ====="
-
-          if [ -f logs/package/luci-theme-vantage/dump.txt ]; then
-            cat logs/package/luci-theme-vantage/dump.txt
-          else
-            echo "No Vantage dump.txt found."
-          fi
-
-          
 
       # 13. 检查自定义软件包源码
       - name: Verify custom packages
@@ -375,6 +355,7 @@ jobs:
 
           test -s ../configs/f7005mv3.config
 
+
           # ------------------------------------------
           # 1. 从上游设备定义生成基础配置
           # ------------------------------------------
@@ -386,7 +367,60 @@ jobs:
           CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005mv3=y
           EOF
 
+          # 启用 Vantage 主题及简体中文翻译
+          cat >> .config <<'EOF'
+          CONFIG_PACKAGE_luci-theme-vantage=y
+          CONFIG_PACKAGE_luci-i18n-vantage-theme-zh-cn=y
+          EOF
+
+          # 生成最终配置
           make defconfig
+
+          # ------------------------------------------
+          # 1. 从上游设备定义生成基础配置
+          # ------------------------------------------
+          echo "===== 1. Generate upstream device configuration ====="
+
+          cat > .config <<'EOF'
+          CONFIG_TARGET_zte=y
+          CONFIG_TARGET_zte_zx279133=y
+          CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005mv3=y
+          EOF
+
+          # 启用 Vantage 主题及简体中文翻译
+          cat >> .config <<'EOF'
+          CONFIG_PACKAGE_luci-theme-vantage=y
+          CONFIG_PACKAGE_luci-i18n-vantage-theme-zh-cn=y
+          EOF
+
+          # 生成最终配置
+          make defconfig
+
+          # ------------------------------------------
+          # 1.1 验证 Vantage 主题及翻译包
+          # ------------------------------------------
+          echo "===== 1.1 Verify Vantage packages ====="
+
+          for pkg in \
+            luci-theme-vantage \
+            luci-i18n-vantage-theme-zh-cn
+          do
+            if ! grep -Fqx "config PACKAGE_${pkg}" tmp/.config-package.in; then
+              echo "ERROR: Package is not registered: ${pkg}"
+              exit 1
+            fi
+
+            if ! grep -Fxq "CONFIG_PACKAGE_${pkg}=y" .config; then
+              echo "ERROR: Package is not enabled: ${pkg}"
+              exit 1
+            fi
+
+            echo "OK: ${pkg}"
+          done
+
+          echo "===== Vantage verification completed ====="
+
+
 
           test -s .config
           test -s tmp/.config-package.in
