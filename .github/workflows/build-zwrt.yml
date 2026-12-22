@@ -248,6 +248,8 @@ jobs:
     
 
 
+    
+
       # 12. 更新和安装软件源
       - name: Update and install feeds
         working-directory: zwrt
@@ -261,46 +263,20 @@ jobs:
           echo "===== Install all feeds ====="
           ./scripts/feeds install -a
 
-          echo "===== Install Vantage theme ====="
-          ./scripts/feeds install luci-theme-vantage
+          echo "===== Install Vantage theme explicitly ====="
+          ./scripts/feeds install -p vantage luci-theme-vantage
 
           echo "===== Verify Vantage source ====="
           test -s feeds/vantage/luci-theme-vantage/Makefile
 
           echo "===== Verify Vantage installation ====="
-          test -e package/feeds/vantage/luci-theme-vantage/Makefile
+          test -s package/feeds/vantage/luci-theme-vantage/Makefile
 
-          echo "Vantage theme feed installation successful."
+          echo "===== Verify Vantage package declaration ====="
+          grep -n 'PKG_NAME:=luci-theme-vantage' \
+            package/feeds/vantage/luci-theme-vantage/Makefile
 
-      # 12.1 诊断 Vantage 和自动重启软件包
-      - name: Diagnose Vantage and Autoreboot registration
-        working-directory: zwrt
-        shell: bash
-        run: |
-          set -euxo pipefail
-
-          echo "===== Vantage directories ====="
-          find package feeds -type f \
-            \( -path '*/luci-theme-vantage/Makefile' \
-            -o -path '*/luci-app-vantage/Makefile' \) \
-            -print 2>/dev/null || true
-
-          echo "===== Autoreboot directories ====="
-          find package feeds -type f \
-            -path '*/luci-app-autoreboot/Makefile' \
-            -print 2>/dev/null || true
-
-          echo "===== Vantage Kconfig registration ====="
-          grep -R -n 'PACKAGE_luci-theme-vantage' \
-            tmp/.config-package.in tmp/.config-target.in \
-            2>/dev/null || true
-
-          echo "===== Autoreboot Kconfig registration ====="
-          grep -R -n 'PACKAGE_luci-app-autoreboot' \
-            tmp/.config-package.in tmp/.config-target.in \
-            2>/dev/null || true
-
-
+          echo "Vantage feed installation successful."
 
 
       # 13. 检查自定义软件包源码
