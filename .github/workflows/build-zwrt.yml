@@ -567,9 +567,10 @@ jobs:
           cp zwrt-commit.txt diagnostics/ 2>/dev/null || true
           cp zwrt/.config diagnostics/ 2>/dev/null || true
           cp build.log diagnostics/ 2>/dev/null || true
+          cp build-firmware-full.log diagnostics/ 2>/dev/null || true
           cp zwrt/tmp/.config-package.in diagnostics/ 2>/dev/null || true
-
           df -h > diagnostics/disk-space.txt
+          
           ccache -s > diagnostics/ccache.txt 2>&1 || true
 
       # 20. 检查并收集指定固件
@@ -578,7 +579,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-
+          exec > >(tee -a "$GITHUB_WORKSPACE/build-firmware-full.log") 2>&1
+          
           SOURCE="zwrt/bin/targets/zte/zx279133"
           SYSUPGRADE_SOURCE="zwrt-zte-zx279133-zte_f7005mv3-squashfs-sysupgrade.bin"
           INITRAMFS_SOURCE="zwrt-zte-zx279133-zte_f7005mv3-initramfs.itb"
