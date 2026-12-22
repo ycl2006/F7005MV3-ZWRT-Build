@@ -248,7 +248,7 @@ jobs:
       # 20. 上传固件
       - name: Upload firmware artifacts
         if: success()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: F7005MV3-ZWRT-${{ github.run_number }}
           path: firmware/
