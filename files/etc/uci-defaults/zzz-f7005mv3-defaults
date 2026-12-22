@@ -1,0 +1,18 @@
+
+#!/bin/sh
+
+# F7005MV3 custom defaults
+
+logger -t f7005mv3-defaults "Applying custom defaults"
+
+# Keep Vantage as the default LuCI theme
+uci set luci.main.mediaurlbase='/luci-static/vantage'
+uci commit luci
+
+# Set LAN management address
+uci set network.lan.ipaddr='192.168.0.1'
+uci commit network
+
+logger -t f7005mv3-defaults "LAN address set to 192.168.0.1"
+
+exit 0
