@@ -13,6 +13,10 @@ uci commit luci
 uci set network.lan.ipaddr='192.168.0.1'
 uci commit network
 
+# Enable cron for weekly scheduled reboot
+/etc/init.d/cron enable
+logger -t f7005mv3-defaults "Weekly reboot cron enabled"
+
 # Configure firmware update repository
 if uci -q get fwupdate.main >/dev/null; then
     uci set fwupdate.main.repo='ycl2006/F7005MV3-ZWRT-Build'
