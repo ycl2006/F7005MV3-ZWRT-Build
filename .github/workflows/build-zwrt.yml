@@ -340,21 +340,65 @@ jobs:
             echo "OK: $pkg"
           done
 
+          
           # ------------------------------------------
-          # 3. 生成所有非 Vantage 主题的禁用配置
+          # 3. 生成所有非 Vantage 主题及其翻译包的禁用配置
           # ------------------------------------------
           echo "===== 3. Generate theme cleanup configuration ====="
 
-          : > tmp/theme-disable.config
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
 
-          grep -E '^config PACKAGE_(luci-theme-[A-Za-z0-9_+.-]+|luci-i18n-[A-Za-z0-9_+.-]*theme[A-Za-z0-9_+.-]*)$' \
-            tmp/.config-package.in \
-            | sed -E 's/^config (PACKAGE_.*)$/# CONFIG_\1 is not set/' \
-            | grep -v -E '^# CONFIG_PACKAGE_(luci-theme-vantage|luci-i18n-vantage-theme-zh-cn) is not set$' \
-            > tmp/theme-disable.config || true
+          kconfig = Path("tmp/.config-package.in").read_text()
+          packages = set(
+              re.findall(r"^config PACKAGE_([A-Za-z0-9_+.-]+)$", kconfig, re.M)
+          )
 
-          echo "===== Themes scheduled for removal ====="
-          cat tmp/theme-disable.config
+          keep = {
+              "luci-theme-vantage",
+              "luci-i18n-vantage-theme-zh-cn",
+          }
+
+          disabled = set()
+
+          # 找出所有非 Vantage 主题包
+          themes = sorted(
+              p for p in packages
+              if p.startswith("luci-theme-") and p not in keep
+          )
+
+          for theme_pkg in themes:
+              disabled.add(theme_pkg)
+              theme_name = theme_pkg[len("luci-theme-"):]
+
+              # 匹配 luci-i18n-主题名-语言，以及名称中带 theme 的翻译包
+              for pkg in packages:
+                  if not pkg.startswith("luci-i18n-") or pkg in keep:
+                      continue
+
+                  suffix = pkg[len("luci-i18n-"):]
+
+                  if (
+                      suffix == theme_name
+                      or suffix.startswith(theme_name + "-")
+                      or "theme" in suffix
+                  ):
+                      disabled.add(pkg)
+
+          output = Path("tmp/theme-disable.config")
+          output.write_text(
+              "".join(
+                  f"# CONFIG_PACKAGE_{pkg} is not set\n"
+                  for pkg in sorted(disabled)
+              )
+          )
+
+          print(f"Found themes: {len(themes)}")
+          print(f"Packages scheduled for disabling: {len(disabled)}")
+          print(output.read_text())
+          PY
+
 
           # ------------------------------------------
           # 4. 合并上游配置、主题清理和个人配置
@@ -434,6 +478,7 @@ jobs:
 
           echo "SUCCESS: F7005MV3 target verified."
 
+
           # ------------------------------------------
           # 7. 验证主题
           # ------------------------------------------
@@ -442,29 +487,74 @@ jobs:
           grep -q '^CONFIG_PACKAGE_luci-theme-vantage=y$' .config
           grep -q '^CONFIG_PACKAGE_luci-i18n-vantage-theme-zh-cn=y$' .config
 
-          OTHER_THEMES="$(
-            grep -E '^CONFIG_PACKAGE_luci-theme-[^=]+=y$' .config \
-              | grep -v '^CONFIG_PACKAGE_luci-theme-vantage=y$' || true
-          )"
+          python3 - <<'PY'
+          import re
+          import sys
+          from pathlib import Path
 
-          if [ -n "$OTHER_THEMES" ]; then
-            echo "ERROR: Other themes remain enabled:"
-            echo "$OTHER_THEMES"
-            exit 1
-          fi
+          kconfig = Path("tmp/.config-package.in").read_text()
+          config = Path(".config").read_text()
 
-          OTHER_THEME_I18N="$(
-            grep -E '^CONFIG_PACKAGE_luci-i18n-[^=]*theme[^=]*=y$' .config \
-              | grep -v '^CONFIG_PACKAGE_luci-i18n-vantage-theme-zh-cn=y$' || true
-          )"
+          packages = set(
+              re.findall(
+                  r"^config PACKAGE_([A-Za-z0-9_+.-]+)$",
+                  kconfig,
+                  re.M
+              )
+          )
 
-          if [ -n "$OTHER_THEME_I18N" ]; then
-            echo "ERROR: Other theme translations remain enabled:"
-            echo "$OTHER_THEME_I18N"
-            exit 1
-          fi
+          enabled = set(
+              re.findall(
+                  r"^CONFIG_PACKAGE_([A-Za-z0-9_+.-]+)=y$",
+                  config,
+                  re.M
+              )
+          )
 
-          echo "SUCCESS: Only Vantage theme and its Chinese translation are enabled."
+          keep = {
+              "luci-theme-vantage",
+              "luci-i18n-vantage-theme-zh-cn",
+          }
+
+          themes = {
+              pkg for pkg in packages
+              if pkg.startswith("luci-theme-")
+          }
+
+          theme_translations = set()
+
+          for theme_pkg in themes:
+              theme_name = theme_pkg[len("luci-theme-"):]
+
+              for pkg in packages:
+                  if not pkg.startswith("luci-i18n-"):
+                      continue
+
+                  if pkg in keep:
+                      continue
+
+                  suffix = pkg[len("luci-i18n-"):]
+
+                  if (
+                      suffix == theme_name
+                      or suffix.startswith(theme_name + "-")
+                      or "theme" in suffix
+                  ):
+                      theme_translations.add(pkg)
+
+          unexpected = (
+              (themes | theme_translations) & enabled
+          ) - keep
+
+          if unexpected:
+              print("ERROR: Other themes or theme translations remain enabled:")
+              for pkg in sorted(unexpected):
+                  print(f"  CONFIG_PACKAGE_{pkg}=y")
+              sys.exit(1)
+
+          print("SUCCESS: Only Vantage theme and its Chinese translation are enabled.")
+          PY
+
 
           # ------------------------------------------
           # 8. 验证所有个人指定的软件包
@@ -533,6 +623,7 @@ jobs:
 
 
 
+
       # 15. 下载编译所需源码包
       - name: Download source packages
         working-directory: zwrt
@@ -540,7 +631,19 @@ jobs:
         run: |
           set -euo pipefail
 
+          # 保存源码下载的完整输出
+          exec > >(tee -a "$GITHUB_WORKSPACE/download-sources.log") 2>&1
+
+          echo "======================================"
+          echo "DOWNLOAD SOURCE PACKAGES"
+          echo "======================================"
+
           make download -j4
+
+          echo "======================================"
+          echo "SOURCE DOWNLOAD COMPLETED"
+          echo "======================================"
+
 
      
       # 16. 编译固件
@@ -1109,8 +1212,12 @@ jobs:
         run: |
           set -euo pipefail
 
+          
           declare -A KEEP_RUNS
           KEEP_COUNT=0
+          FAILED_KEEP_COUNT=0
+          MAX_FIRMWARE_RUNS=5
+          MAX_FAILED_RUNS=10
 
           echo "======================================"
           echo "1. Find workflow runs"
@@ -1118,16 +1225,16 @@ jobs:
 
           mapfile -t RUNS < <(
             gh api --paginate \
-              "repos/${GITHUB_REPOSITORY}/actions/workflows/build-zwrt.yml/runs?per_page=100" \
-              --jq '.workflow_runs[] | [.id, .run_number, .created_at, .status] | @tsv'
+              "repos/${GITHUB_REPOSITORY}/actions/workflows/build-zwrt.yml/runs?per_page=100&sort=created&direction=desc" \
+              --jq '.workflow_runs[] | [.id, .run_number, .created_at, .status, (.conclusion // "")] | @tsv'
           )
 
           echo "======================================"
-          echo "2. Keep latest 5 firmware builds"
+          echo "2. Keep latest firmware builds"
           echo "======================================"
 
           for entry in "${RUNS[@]}"; do
-            IFS=$'\t' read -r RUN_ID RUN_NUMBER CREATED_AT STATUS <<< "$entry"
+            IFS=$'\t' read -r RUN_ID RUN_NUMBER CREATED_AT STATUS CONCLUSION <<< "$entry"
 
             HAS_FIRMWARE="$(
               gh api \
@@ -1136,15 +1243,65 @@ jobs:
             )"
 
             if [ "$HAS_FIRMWARE" = "true" ]; then
-              if [ "$KEEP_COUNT" -lt 5 ]; then
+              if [ "$KEEP_COUNT" -lt "$MAX_FIRMWARE_RUNS" ]; then
                 KEEP_RUNS["$RUN_ID"]=1
                 KEEP_COUNT=$((KEEP_COUNT + 1))
-                echo "KEEP: Run $RUN_NUMBER / $RUN_ID ($CREATED_AT)"
-              else
-                echo "OLD: Run $RUN_NUMBER / $RUN_ID"
+                echo "KEEP FIRMWARE: Run $RUN_NUMBER / $RUN_ID"
               fi
             fi
           done
+
+          echo "======================================"
+          echo "3. Keep latest failed runs"
+          echo "======================================"
+
+          for entry in "${RUNS[@]}"; do
+            IFS=$'\t' read -r RUN_ID RUN_NUMBER CREATED_AT STATUS CONCLUSION <<< "$entry"
+
+            [ "$STATUS" = "completed" ] || continue
+
+            case "$CONCLUSION" in
+              failure|cancelled|timed_out|action_required|startup_failure)
+                if [ "$FAILED_KEEP_COUNT" -lt "$MAX_FAILED_RUNS" ]; then
+                  KEEP_RUNS["$RUN_ID"]=1
+                  FAILED_KEEP_COUNT=$((FAILED_KEEP_COUNT + 1))
+                  echo "KEEP FAILED: Run $RUN_NUMBER / $RUN_ID ($CONCLUSION)"
+                fi
+                ;;
+            esac
+          done
+
+          echo "Retained firmware builds: $KEEP_COUNT"
+          echo "Retained failed runs: $FAILED_KEEP_COUNT"
+
+          echo "======================================"
+          echo "4. Delete old completed workflow runs"
+          echo "======================================"
+
+          for entry in "${RUNS[@]}"; do
+            IFS=$'\t' read -r RUN_ID RUN_NUMBER CREATED_AT STATUS CONCLUSION <<< "$entry"
+
+            if [[ "$RUN_ID" == "$GITHUB_RUN_ID" ]]; then
+              echo "SKIP CURRENT: $RUN_ID"
+              continue
+            fi
+
+            if [[ "$STATUS" != "completed" ]]; then
+              echo "SKIP ACTIVE: $RUN_ID ($STATUS)"
+              continue
+            fi
+
+            if [[ -n "${KEEP_RUNS[$RUN_ID]+yes}" ]]; then
+              echo "KEEP RUN: $RUN_ID ($CONCLUSION)"
+              continue
+            fi
+
+            echo "DELETE RUN: $RUN_ID ($CREATED_AT / $CONCLUSION)"
+
+            gh api --method DELETE \
+              "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}"
+          done
+
 
           echo "Retained firmware builds: $KEEP_COUNT"
 
