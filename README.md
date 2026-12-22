@@ -1,155 +1,90 @@
 # 🚀 F7005MV3 ZWRT Build
 
-**为中兴 ZXHN F7005MV3 打造的自动化固件编译项目**
+**中兴 ZXHN F7005MV3 自动化固件编译项目** · 基于 ZWRT · GitHub Actions
 
-基于 ZWRT · GitHub Actions · 自动检测 · 自动编译 · 自动发布
-
-[![Build Status](https://img.shields.io/github/actions/workflow/status/ycl2006/F7005MV3-ZWRT-Build/build-zwrt.yml?label=Build&logo=githubactions&logoColor=white)](https://github.com/ycl2006/F7005MV3-ZWRT-Build/actions)
-[![Latest Release](https://img.shields.io/github/v/release/ycl2006/F7005MV3-ZWRT-Build?label=Latest%20Release&logo=github)](https://github.com/ycl2006/F7005MV3-ZWRT-Build/releases)
-[![Last Commit](https://img.shields.io/github/last-commit/ycl2006/F7005MV3-ZWRT-Build?label=Last%20Commit)](https://github.com/ycl2006/F7005MV3-ZWRT-Build)
-[![License](https://img.shields.io/github/license/ycl2006/F7005MV3-ZWRT-Build?label=License)](https://github.com/ycl2006/F7005MV3-ZWRT-Build)
-
----
+[![Build](https://img.shields.io/github/actions/workflow/status/ycl2006/F7005MV3-ZWRT-Build/build-zwrt.yml?label=Build&logo=githubactions&logoColor=white)](https://github.com/ycl2006/F7005MV3-ZWRT-Build/actions)
+[![Release](https://img.shields.io/github/v/release/ycl2006/F7005MV3-ZWRT-Build?label=Release&logo=github)](https://github.com/ycl2006/F7005MV3-ZWRT-Build/releases)
+[![Last Commit](https://img.shields.io/github/last-commit/ycl2006/F7005MV3-ZWRT-Build)](https://github.com/ycl2006/F7005MV3-ZWRT-Build/commits/main)
 
 ## 📡 项目简介
 
-本项目基于 [fxfall/ZWRT](https://github.com/fxfall/ZWRT)，针对 **ZTE ZXHN F7005MV3** 进行定制化固件编译。
+基于 [fxfall/ZWRT](https://github.com/fxfall/ZWRT)，针对 **ZTE ZXHN F7005MV3** 定制的自动化固件编译项目。通过 GitHub Actions 实现上游更新检测、自动编译、缓存复用、固件校验及 Release 发布。
 
-通过 GitHub Actions 实现上游更新检测、自动化编译、缓存复用、固件校验及 GitHub Release 发布。
-
-目标是保留设备原有硬件适配能力，同时提供更实用的软件包和便捷的固件更新方式。
-
-## 🖥️ 设备信息
-
-| 项目 | 配置 |
+| 设备信息 | 配置 |
 |:---|:---|
 | 设备型号 | ZTE ZXHN F7005MV3 |
 | 芯片平台 | ZX279133 |
-| Target | `zte` |
-| Subtarget | `zx279133` |
+| Target / Subtarget | `zte / zx279133` |
 | Device Profile | `zte_f7005mv3` |
-| 固件基础 | ZWRT |
-| 上游分支 | `next` |
-| 编译架构 | AArch64 |
+| 固件基础 | ZWRT（`next` 分支） |
+| 架构 | AArch64 |
 
-## ✨ 功能特性
+## ✨ 固件功能
 
-### 🎨 系统界面
-
-| 功能 | 说明 |
+| 分类 | 集成组件 |
 |:---|:---|
-| Vantage Theme | LuCI 管理界面主题 |
-| Auto Reboot | 定时自动重启 |
-| ttyd | Web 在线终端 |
+| 🎨 界面 | Vantage Theme、Auto Reboot、ttyd |
+| 🌐 网络 | firewall4、UPnP、WOL、ZTE IPTV、Flowproxy |
+| 🛠️ 工具 | iperf3、tcpdump、htop、curl、nano、rsync |
 
-### 🌐 网络功能
+> 集成软件包不代表服务已启用。UPnP、WOL、ttyd 等功能刷机后按需手动配置。
 
-| 功能 | 说明 |
-|:---|:---|
-| firewall4 | 防火墙管理框架 |
-| UPnP | 自动端口映射 |
-| WOL | 网络唤醒 |
-| ZTE IPTV | IPTV 相关功能 |
-| Flowproxy | 流量代理相关功能 |
+## ⚡ 自动编译
 
-### 🛠️ 系统工具
-
-| 工具 | 用途 |
-|:---|:---|
-| iperf3 | 网络性能测试 |
-| tcpdump | 网络数据包抓取 |
-| htop | 系统资源监控 |
-| curl | 网络请求工具 |
-| nano | 文本编辑器 |
-| rsync | 文件同步工具 |
-
-> 注：软件包编译进固件不代表服务已经启用。UPnP、WOL、ttyd 等功能可在刷机后根据需要手动配置。
-
-## ⚡ 自动编译系统
-
-采用 GitHub Actions 实现自动化构建。
-
-
-### 自动检测
-
-- 每小时检查上游更新。
-- 跟踪 `fxfall/ZWRT` 的 `next` 分支。
-- 发现新 Commit 后自动启动编译。
+- 每小时两次检查 [ZWRT 上游](https://github.com/fxfall/ZWRT) `next` 分支。
+- 检测到新 Commit 后自动编译；无更新则跳过。
 - 支持 GitHub Actions 手动触发。
-- 无上游更新时跳过重复编译。
+- 编译成功后自动校验固件、生成 SHA256 并发布 Release。
+
+
 
 ### 🚄 编译缓存
 
-使用 GitHub Actions Cache 保存构建数据：
-
-| 缓存目录 | 作用 |
+| 缓存目录 | 用途 |
 |:---|:---|
 | `.ccache` | 复用 C/C++ 编译结果 |
 | `zwrt/dl` | 缓存软件包下载文件 |
 
-首次编译建立缓存，后续编译尽可能复用已有数据，减少重复下载和编译时间。
+首次编译建立缓存，后续编译尽可能复用，减少重复下载和编译时间。
 
 ## 📦 固件下载
 
-**[⬇️ 前往 GitHub Releases 下载最新固件](https://github.com/ycl2006/F7005MV3-ZWRT-Build/releases)**
+**[⬇️ GitHub Releases · 最新固件](https://github.com/ycl2006/F7005MV3-ZWRT-Build/releases)**
 
-每次发布包含：
-
-| 文件 | 说明 |
+| 文件 | 用途 |
 |:---|:---|
 | `*-squashfs-sysupgrade.bin` | 系统升级固件 |
 | `*-initramfs.itb` | Initramfs 临时启动镜像 |
-| `sha256sums` | SHA256 校验文件 |
+| `sha256sums` | SHA256 完整性校验 |
 
-## 🧰 手动触发编译
+## 🧰 手动编译
 
-1. 进入仓库 **Actions** 页面。
-2. 选择 `F7005MV3 ZWRT Build`。
-3. 点击 `Run workflow`。
-4. 选择分支并启动。
-5. 等待编译完成。
-6. 前往 Releases 下载固件。
+进入仓库 **Actions** → `F7005MV3 ZWRT Build` → `Run workflow` → 选择分支并启动。编译完成后在 Releases 或 Actions Artifacts 中获取固件。
 
 ## 📁 项目结构
 
 ```text
 F7005MV3-ZWRT-Build/
-├── .github/
-│   └── workflows/
-│       └── build-zwrt.yml
-├── configs/
-│   └── f7005mv3.config
+├── .github/workflows/build-zwrt.yml
+├── configs/f7005mv3.config
 ├── files/
-│   └── ...
 ├── README.md
 └── .zwrt-last-successful-commit
 ```
 
-## 🔒 固件使用须知
+## 🔒 使用须知
 
-- 本项目固件仅针对 ZTE ZXHN F7005MV3。
-- 刷机前请确认设备型号和固件版本。
-- 建议提前备份重要配置。
-- 刷机前使用 SHA256 校验文件检查固件完整性。
+- 固件仅针对 ZTE ZXHN F7005MV3，请勿用于其他型号。
+- 刷机前建议备份配置，并使用 SHA256 校验固件。
 - `initramfs.itb` 不应作为普通系统升级镜像使用。
-- 不要在其他型号设备上直接刷入本项目固件。
-
-本项目以保留上游设备适配为原则，不主动替换未经验证的 PON、NPU 及底层驱动配置。
+- 项目尽量保留上游设备适配，不主动替换未经验证的 PON、NPU 及底层驱动配置。
 
 ## 🙏 鸣谢
 
-- [fxfall/ZWRT](https://github.com/fxfall/ZWRT)
-- [Nattsu39/ZWRT-builder](https://github.com/Nattsu39/ZWRT-builder)
-- [OpenWrt](https://github.com/openwrt/openwrt)
-
-## ⚠️ 免责声明
-
-本项目仅供学习、研究及个人使用。固件基于第三方开源项目构建，相关版权及许可协议遵循原项目规定。
-
-刷机存在风险，请提前备份数据。因刷机、配置修改或固件使用造成的设备损坏、数据丢失等问题，由使用者自行承担。
+[fxfall/ZWRT](https://github.com/fxfall/ZWRT) · [Nattsu39/ZWRT-builder](https://github.com/Nattsu39/ZWRT-builder) · [OpenWrt](https://github.com/openwrt/openwrt)
 
 ---
 
-**F7005MV3 · ZWRT Build**
+**F7005MV3 · ZWRT Build** | Automated Build · Continuous Integration · Firmware Release
 
-*Automated Build · Continuous Integration · Firmware Release*
+<sub>本项目仅供学习、研究及个人使用。刷机存在风险，请提前备份数据，相关操作及后果由使用者自行承担。</sub>
