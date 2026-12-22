@@ -281,35 +281,42 @@ jobs:
           df -h > diagnostics/disk-space.txt
           ccache -s > diagnostics/ccache.txt 2>&1 || true
 
-      # 19. 检查并收集固件
+
+      # 19. 检查并收集指定固件
       - name: Collect firmware
         if: success()
+        shell: bash
         run: |
-          set -e
+          set -euo pipefail
+
+          SOURCE="zwrt/bin/targets/zte/zx279133"
+
+          SYSUPGRADE="zwrt-zte-zx279133-zte_f7005mv3-squashfs-sysupgrade.bin"
+          INITRAMFS="zwrt-zte-zx279133-zte_f7005mv3-initramfs.itb"
 
           mkdir -p firmware
 
-          test -d zwrt/bin/targets/zte/zx279133
-          cp -a zwrt/bin/targets/zte/zx279133/. firmware/
+          echo "===== Verify firmware files ====="
 
-          echo "===== Firmware files ====="
-          find firmware -maxdepth 3 -type f \
-            -printf '%p %s bytes\n'
+          test -f "$SOURCE/$SYSUPGRADE"
+          test -f "$SOURCE/$INITRAMFS"
 
-          if ! find firmware -type f -name '*sysupgrade.bin' \
-            -print -quit | grep -q .; then
-            echo "ERROR: No sysupgrade image found"
-            exit 1
-          fi
-
-          cp zwrt-commit.txt firmware/
+          cp "$SOURCE/$SYSUPGRADE" firmware/
+          cp "$SOURCE/$INITRAMFS" firmware/
 
           cd firmware
-          find . -type f ! -name SHA256SUMS -print0 \
-            | sort -z \
-            | xargs -0 sha256sum > SHA256SUMS
 
-      # 20. 上传固件
+          echo "===== Generate SHA256SUMS ====="
+
+          sha256sum "$SYSUPGRADE" "$INITRAMFS" > sha256sums
+
+          echo "===== Final release files ====="
+          ls -lh
+
+          echo "===== SHA256SUMS ====="
+          cat sha256sums
+
+      # 20. 上传固件 Artifact
       - name: Upload firmware artifacts
         if: success()
         uses: actions/upload-artifact@v5
@@ -318,6 +325,43 @@ jobs:
           path: firmware/
           retention-days: 90
           if-no-files-found: error
+
+      # 21. 发布指定固件文件到 GitHub Releases
+      - name: Publish firmware release
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          DIR="firmware"
+          TAG="zwrt-$(date -u +%Y%m%d-%H%M)-run${GITHUB_RUN_NUMBER}"
+
+          FILES=(
+            "$DIR/zwrt-zte-zx279133-zte_f7005mv3-squashfs-sysupgrade.bin"
+            "$DIR/zwrt-zte-zx279133-zte_f7005mv3-initramfs.itb"
+            "$DIR/sha256sums"
+          )
+
+          echo "===== Verify release files ====="
+
+          for file in "${FILES[@]}"; do
+            test -f "$file"
+            ls -lh "$file"
+          done
+
+          gh release create "$TAG" "${FILES[@]}" \
+            --title "F7005MV3 ZWRT ${GITHUB_RUN_NUMBER}" \
+            --notes "F7005MV3 ZWRT 自动编译固件。
+
+          Upstream commit: $(cat zwrt-commit.txt)
+          Build run: ${GITHUB_RUN_NUMBER}
+          Build time: $(date -u '+%Y-%m-%d %H:%M UTC')" \
+            --latest
+
+          echo "Release published successfully."
+
 
       # 21. 上传诊断资料
       - name: Upload diagnostic artifacts
