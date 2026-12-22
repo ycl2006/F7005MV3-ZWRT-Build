@@ -1,7 +1,7 @@
 ```yaml
 name: F7005MV3 ZWRT Build
 
-on:
+'on':
   workflow_dispatch:
 
 permissions:
