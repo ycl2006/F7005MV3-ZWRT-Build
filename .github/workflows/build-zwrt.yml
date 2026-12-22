@@ -450,15 +450,26 @@ jobs:
         run: |
           set -euo pipefail
 
-          export CCACHE_DIR="$GITHUB_WORKSPACE/.ccache"
+                    export CCACHE_DIR="$GITHUB_WORKSPACE/.ccache"
           ccache -M 5G
+
+          echo "===== Prepare host tools ====="
+
+          make tools/install -j"$(nproc)" V=s
+
+          if [ ! -x staging_dir/host/bin/sed ]; then
+            echo "ERROR: Host sed is missing!"
+            find staging_dir/host -name sed -type f -print || true
+            exit 1
+          fi
+
+          echo "SUCCESS: Host sed is ready."
 
           echo "===== Build autoreboot package separately ====="
 
           make package/luci-app-autoreboot/compile V=s
 
           echo "===== Verify autoreboot APK ====="
-
           mapfile -t APK_FILES < <(
             find bin/packages -type f \
               -name 'luci-app-autoreboot*.apk' \
