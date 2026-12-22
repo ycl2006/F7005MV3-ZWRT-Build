@@ -236,23 +236,24 @@ jobs:
           ./scripts/feeds install -a
 
      
-      # 12.1 下载并安装 Vantage 主题源码
-      - name: Install Vantage theme source
+ 
+      # 12.1 下载并安装 Vantage 主题
+      - name: Install Vantage theme
         working-directory: zwrt
         shell: bash
         run: |
           set -euo pipefail
 
-          SRC="$RUNNER_TEMP/vantage-source"
+          SRC="$RUNNER_TEMP/luci-theme-vantage"
           DST="package/luci-theme-vantage"
 
-          echo "===== Clone official Vantage repository ====="
+          echo "===== Clone Vantage repository ====="
 
           git clone --depth=1 \
             https://github.com/anothaDev/luci-theme-vantage.git \
             "$SRC"
 
-          echo "===== Verify upstream theme files ====="
+          echo "===== Verify actual theme package ====="
 
           test -s "$SRC/luci-theme-vantage/Makefile"
           test -s "$SRC/luci-theme-vantage/po/zh_Hans/vantage-theme.po"
@@ -260,20 +261,23 @@ jobs:
           grep -q '^PKG_NAME:=luci-theme-vantage$' \
             "$SRC/luci-theme-vantage/Makefile"
 
-          echo "===== Install theme into OpenWrt package tree ====="
+          echo "===== Install theme package ====="
 
+          rm -rf "$DST"
           mkdir -p "$DST"
 
           cp -a "$SRC/luci-theme-vantage/." "$DST/"
 
-          echo "===== Verify installed theme ====="
+          echo "===== Verify installed package ====="
 
           test -s "$DST/Makefile"
           test -s "$DST/po/zh_Hans/vantage-theme.po"
 
-          echo "Vantage theme source installed successfully."
+          echo "Vantage theme installed successfully."
+
 
           
+
       # 13. 检查自定义软件包源码
       - name: Verify custom packages
         working-directory: zwrt
@@ -283,8 +287,15 @@ jobs:
 
           echo "===== Verify Vantage theme ====="
 
-          grep -R -n 'define Package/luci-theme-vantage' \
-            package feeds
+          PKG="package/luci-theme-vantage"
+
+          test -s "$PKG/Makefile"
+          test -s "$PKG/po/zh_Hans/vantage-theme.po"
+
+          grep -q '^PKG_NAME:=luci-theme-vantage$' \
+            "$PKG/Makefile"
+
+          echo "Vantage source verified."
 
           echo "===== Verify autoreboot source ====="
 
