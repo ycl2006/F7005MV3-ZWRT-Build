@@ -192,19 +192,22 @@ jobs:
           echo 'src-git vantage https://github.com/anothaDev/luci-theme-vantage.git' \
             >> zwrt/feeds.conf.default
 
+
       # 11. 添加自动重启插件
       - name: Add autoreboot
         shell: bash
         run: |
           set -euo pipefail
 
+          PKG="zwrt/package/luci-app-autoreboot"
+
+          echo "===== Clone autoreboot source ====="
+
           git clone --depth=1 \
             https://github.com/f8q8/luci-app-autoreboot.git \
-            zwrt/package/luci-app-autoreboot
+            "$PKG"
 
-          echo "===== Autoreboot source files ====="
-
-          PKG="zwrt/package/luci-app-autoreboot"
+          echo "===== Verify autoreboot source files ====="
 
           test -s "$PKG/Makefile"
 
@@ -217,10 +220,11 @@ jobs:
             files/root/usr/lib/lua/luci/model/cbi/autoreboot.lua \
             files/root/usr/lib/lua/luci/controller/autoreboot.lua
           do
-            if [ ! -s "$PKG/$file" ]; then
-              echo "ERROR: Missing autoreboot source file: $file"
+            test -s "$PKG/$file" || {
+              echo "ERROR: Missing autoreboot file: $file"
               exit 1
-            fi
+            }
+
             echo "OK: $file"
           done
 
@@ -243,35 +247,23 @@ jobs:
         run: |
           set -euo pipefail
 
-          echo "===== Vantage theme ====="
-
-          find package feeds -name Makefile -print \
-            | grep -i vantage
+          echo "===== Verify Vantage theme ====="
 
           grep -R -n 'define Package/luci-theme-vantage' \
             package feeds
 
-          echo "===== Autoreboot package ====="
+          echo "===== Verify autoreboot source ====="
 
           PKG="package/luci-app-autoreboot"
 
           test -s "$PKG/Makefile"
 
           grep -q 'PKG_NAME:=luci-app-autoreboot' "$PKG/Makefile"
-          grep -q 'define Package/luci-app-autoreboot/install' "$PKG/Makefile"
 
-          for file in \
-            files/root/etc/config/autoreboot \
-            files/root/etc/init.d/autoreboot \
-            files/root/usr/lib/lua/luci/model/cbi/autoreboot.lua \
-            files/root/usr/lib/lua/luci/controller/autoreboot.lua
-          do
-            test -s "$PKG/$file"
-            echo "OK: $file"
-          done
+          grep -q 'define Package/luci-app-autoreboot/install' \
+            "$PKG/Makefile"
 
-          echo "Autoreboot package source verified."
-
+          echo "Autoreboot source verified."
 
       # 14. 配置 F7005MV3
       - name: Configure F7005MV3
@@ -281,7 +273,26 @@ jobs:
           set -euo pipefail
 
           cp ../configs/f7005mv3.config .config
+
+          echo "===== Initial configuration ====="
           make defconfig
+
+          echo "===== Verify autoreboot package registration ====="
+
+          if ! grep -q 'config PACKAGE_luci-app-autoreboot' \
+            tmp/.config-package.in; then
+            echo "ERROR: Autoreboot package was not registered in Kconfig."
+            exit 1
+          fi
+
+          echo "OK: Autoreboot package registered."
+
+          grep -q '^CONFIG_PACKAGE_luci-app-autoreboot=y$' .config || {
+            echo "ERROR: Autoreboot is not enabled in .config"
+            exit 1
+          }
+
+          echo "OK: Autoreboot enabled."
 
           echo "===== Remove all themes except Vantage ====="
 
@@ -343,6 +354,15 @@ jobs:
 
           echo "SUCCESS: Only Vantage theme remains."
 
+          echo "===== Verify autoreboot after defconfig ====="
+
+          grep -q '^CONFIG_PACKAGE_luci-app-autoreboot=y$' .config || {
+            echo "ERROR: Autoreboot was disabled during defconfig!"
+            exit 1
+          }
+
+          echo "OK: Autoreboot remains enabled."
+
           echo "===== Target configuration ====="
 
           grep -E \
@@ -395,7 +415,10 @@ jobs:
       # 15. 下载编译所需源码包
       - name: Download source packages
         working-directory: zwrt
+        shell: bash
         run: |
+          set -euo pipefail
+
           make download -j4
 
       # 16. 编译固件
@@ -408,8 +431,28 @@ jobs:
           export CCACHE_DIR="$GITHUB_WORKSPACE/.ccache"
           ccache -M 5G
 
-          make -j"$(nproc)" V=s 2>&1 | tee ../build.log
+          echo "===== Build autoreboot package separately ====="
 
+          make package/luci-app-autoreboot/compile V=s
+
+          echo "===== Verify autoreboot APK ====="
+
+          mapfile -t APK_FILES < <(
+            find bin/packages -type f \
+              -name 'luci-app-autoreboot*.apk' \
+              -print
+          )
+
+          if [ "${#APK_FILES[@]}" -eq 0 ]; then
+            echo "ERROR: Autoreboot APK was not generated."
+            exit 1
+          fi
+
+          printf '%s\n' "${APK_FILES[@]}"
+
+          echo "===== Build complete firmware ====="
+
+          make -j"$(nproc)" V=s 2>&1 | tee ../build.log
 
       # 17. 验证自动重启是否真正进入固件
       - name: Verify autoreboot in firmware
@@ -418,41 +461,40 @@ jobs:
         run: |
           set -euo pipefail
 
-          echo "===== 1. Verify package configuration ====="
+          echo "===== Verify package configuration ====="
 
           grep -q '^CONFIG_PACKAGE_luci-app-autoreboot=y$' .config || {
-            echo "ERROR: autoreboot is not enabled in .config"
+            echo "ERROR: Autoreboot is not enabled."
             exit 1
           }
 
-          echo "OK: autoreboot enabled"
-
-          echo "===== 2. Verify generated APK ====="
+          echo "===== Verify generated APK ====="
 
           mapfile -t APK_FILES < <(
             find bin/packages -type f \
               -name 'luci-app-autoreboot*.apk' \
-              -print 2>/dev/null
+              -print
           )
 
           if [ "${#APK_FILES[@]}" -eq 0 ]; then
-            echo "ERROR: autoreboot APK was not generated"
+            echo "ERROR: Autoreboot APK missing."
             exit 1
           fi
 
           printf '%s\n' "${APK_FILES[@]}"
 
-          echo "===== 3. Verify final firmware manifest ====="
+          echo "===== Verify final firmware manifest ====="
+
+          TARGET_DIR="bin/targets/zte/zx279133"
 
           mapfile -t MANIFESTS < <(
-            find bin/targets/zte/zx279133 \
-              -maxdepth 1 -type f \
+            find "$TARGET_DIR" -maxdepth 1 -type f \
               -name '*.manifest' \
               -print
           )
 
           if [ "${#MANIFESTS[@]}" -eq 0 ]; then
-            echo "ERROR: Firmware manifest not found"
+            echo "ERROR: Firmware manifest not found."
             exit 1
           fi
 
@@ -463,18 +505,19 @@ jobs:
 
             if grep -Eq '^luci-app-autoreboot[[:space:]]' "$MANIFEST"; then
               FOUND=true
-              echo "OK: autoreboot is included in firmware"
+              echo "OK: Autoreboot included in firmware."
               grep -E '^luci-app-autoreboot[[:space:]]' "$MANIFEST"
               break
             fi
           done
 
           if [ "$FOUND" != true ]; then
-            echo "ERROR: autoreboot APK exists but is not included in firmware"
+            echo "ERROR: Autoreboot APK exists but is not included in firmware."
             exit 1
           fi
 
-          echo "SUCCESS: autoreboot verified in final firmware."
+          echo "SUCCESS: Autoreboot verified in final firmware."
+
 
       # 18. 显示缓存统计
       - name: Show ccache statistics
