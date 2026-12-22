@@ -78,7 +78,7 @@ jobs:
       - name: Prepare download cache
         run: mkdir -p zwrt/dl
 
-      # 8. 恢复源码下载缓存
+           # 8. 恢复源码下载缓存
       - name: Restore download cache
         uses: actions/cache@v4
         with:
@@ -87,7 +87,17 @@ jobs:
           restore-keys: |
             zwrt-f7005-dl-${{ runner.os }}-
 
-      # 9. 更新软件源
+      # 9. 添加 Vantage 主题源
+      - name: Add Vantage feed
+        run: |
+          echo 'src-git vantage https://github.com/anothaDev/luci-theme-vantage.git' >> zwrt/feeds.conf.default
+
+      # 10. 添加自动重启插件
+      - name: Add autoreboot
+        run: |
+          git clone --depth 1 https://github.com/f8q8/luci-app-autoreboot.git zwrt/package/luci-app-autoreboot
+
+      # 11. 更新软件源
       - name: Update and install feeds
         working-directory: zwrt
         run: |
