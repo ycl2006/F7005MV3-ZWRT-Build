@@ -194,6 +194,7 @@ jobs:
 
       # 11. 添加自动重启插件
       - name: Add autoreboot
+        shell: bash
         run: |
           set -euo pipefail
 
@@ -201,9 +202,34 @@ jobs:
             https://github.com/f8q8/luci-app-autoreboot.git \
             zwrt/package/luci-app-autoreboot
 
+          echo "===== Autoreboot source files ====="
+
+          PKG="zwrt/package/luci-app-autoreboot"
+
+          test -s "$PKG/Makefile"
+
+          grep -q 'PKG_NAME:=luci-app-autoreboot' "$PKG/Makefile"
+          grep -q 'define Package/luci-app-autoreboot/install' "$PKG/Makefile"
+
+          for file in \
+            files/root/etc/config/autoreboot \
+            files/root/etc/init.d/autoreboot \
+            files/root/usr/lib/lua/luci/model/cbi/autoreboot.lua \
+            files/root/usr/lib/lua/luci/controller/autoreboot.lua
+          do
+            if [ ! -s "$PKG/$file" ]; then
+              echo "ERROR: Missing autoreboot source file: $file"
+              exit 1
+            fi
+            echo "OK: $file"
+          done
+
+          echo "Autoreboot source verified."
+
       # 12. 更新和安装软件源
       - name: Update and install feeds
         working-directory: zwrt
+        shell: bash
         run: |
           set -euo pipefail
 
@@ -231,11 +257,8 @@ jobs:
 
           test -s "$PKG/Makefile"
 
-          grep -q 'PKG_NAME:=luci-app-autoreboot' \
-            "$PKG/Makefile"
-
-          grep -q 'define Package/luci-app-autoreboot/install' \
-            "$PKG/Makefile"
+          grep -q 'PKG_NAME:=luci-app-autoreboot' "$PKG/Makefile"
+          grep -q 'define Package/luci-app-autoreboot/install' "$PKG/Makefile"
 
           for file in \
             files/root/etc/config/autoreboot \
@@ -247,7 +270,7 @@ jobs:
             echo "OK: $file"
           done
 
-          echo "Autoreboot source verified."
+          echo "Autoreboot package source verified."
 
       # 14. 配置 F7005MV3
       - name: Configure F7005MV3
@@ -333,36 +356,67 @@ jobs:
         run: |
           set -euo pipefail
 
-          echo "===== Find autoreboot package ====="
+          echo "===== Find autoreboot APK package ====="
 
-          find bin/packages -type f \
-            \( -name 'luci-app-autoreboot*.apk' \
-            -o -name 'luci-app-autoreboot*.ipk' \) \
-            -print
+          mapfile -t APK_FILES < <(
+            find bin/packages -type f \
+              -name 'luci-app-autoreboot*.apk' \
+              -print 2>/dev/null
+          )
 
-          echo "===== Find installed autoreboot files ====="
-
-          find build_dir -type f \
-            \( -path '*/etc/init.d/autoreboot' \
-            -o -path '*/etc/config/autoreboot' \
-            -o -path '*/usr/lib/lua/luci/model/cbi/autoreboot.lua' \
-            -o -path '*/usr/lib/lua/luci/controller/autoreboot.lua' \) \
-            -print
-
-          INIT_FILE="$(find build_dir -type f \
-            -path '*/etc/init.d/autoreboot' -print -quit)"
-
-          CONFIG_FILE="$(find build_dir -type f \
-            -path '*/etc/config/autoreboot' -print -quit)"
-
-          if [ -z "$INIT_FILE" ] || [ -z "$CONFIG_FILE" ]; then
-            echo "ERROR: Autoreboot files are missing from build output"
+          if [ "${#APK_FILES[@]}" -eq 0 ]; then
+            echo "ERROR: Autoreboot APK package was not generated."
             exit 1
           fi
 
-          echo "Autoreboot package build verified."
-          echo "Init script: $INIT_FILE"
-          echo "Config file: $CONFIG_FILE"
+          printf '%s\n' "${APK_FILES[@]}"
+
+          echo "===== Find installed autoreboot files ====="
+
+          ROOT_DIRS=()
+          while IFS= read -r ROOT_DIR; do
+            ROOT_DIRS+=("$ROOT_DIR")
+          done < <(
+            find build_dir -type d -name 'root-*' -print 2>/dev/null
+          )
+
+          if [ "${#ROOT_DIRS[@]}" -eq 0 ]; then
+            echo "ERROR: Cannot find target root filesystem."
+            exit 1
+          fi
+
+          INIT_FOUND=false
+          CONFIG_FOUND=false
+          CBI_FOUND=false
+          CONTROLLER_FOUND=false
+
+          for ROOT_DIR in "${ROOT_DIRS[@]}"; do
+            [ -d "$ROOT_DIR" ] || continue
+
+            [ -s "$ROOT_DIR/etc/init.d/autoreboot" ] && INIT_FOUND=true
+            [ -s "$ROOT_DIR/etc/config/autoreboot" ] && CONFIG_FOUND=true
+            [ -s "$ROOT_DIR/usr/lib/lua/luci/model/cbi/autoreboot.lua" ] && CBI_FOUND=true
+            [ -s "$ROOT_DIR/usr/lib/lua/luci/controller/autoreboot.lua" ] && CONTROLLER_FOUND=true
+          done
+
+          for result in \
+            "Init script:$INIT_FOUND" \
+            "Config file:$CONFIG_FOUND" \
+            "LuCI CBI:$CBI_FOUND" \
+            "LuCI controller:$CONTROLLER_FOUND"
+          do
+            echo "$result"
+          done
+
+          if [ "$INIT_FOUND" != true ] || \
+             [ "$CONFIG_FOUND" != true ] || \
+             [ "$CBI_FOUND" != true ] || \
+             [ "$CONTROLLER_FOUND" != true ]; then
+            echo "ERROR: Autoreboot files are incomplete in target root filesystem."
+            exit 1
+          fi
+
+          echo "Autoreboot package and installed files verified."
 
       # 18. 显示缓存统计
       - name: Show ccache statistics
