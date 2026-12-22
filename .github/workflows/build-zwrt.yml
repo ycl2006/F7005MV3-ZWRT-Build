@@ -276,6 +276,52 @@ jobs:
           echo "Vantage theme installed successfully."
 
 
+      # 12.2 检查 Vantage 是否被 ZWRT 扫描
+      - name: Diagnose Vantage package scan
+        working-directory: zwrt
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "===== 1. Check Vantage Makefile ====="
+          test -s package/luci-theme-vantage/Makefile
+
+          sed -n '1,65p' package/luci-theme-vantage/Makefile
+
+          echo "===== 2. Check LuCI build framework ====="
+
+          if [ ! -s feeds/luci/luci.mk ]; then
+            echo "ERROR: feeds/luci/luci.mk is missing"
+            exit 1
+          fi
+
+          echo "LuCI framework exists."
+
+          echo "===== 3. Regenerate package metadata ====="
+
+          make prepare-tmpinfo V=s
+
+          echo "===== 4. Search package metadata ====="
+
+          if grep -n -i 'luci-theme-vantage' tmp/.packageinfo; then
+            echo "Vantage found in package metadata."
+          else
+            echo "ERROR: Vantage missing from package metadata."
+          fi
+
+          echo "===== 5. Search Kconfig ====="
+
+          grep -n -A5 -B2 'PACKAGE_luci-theme-vantage' \
+            tmp/.config-package.in || true
+
+          echo "===== 6. Inspect package dump log ====="
+
+          if [ -f logs/package/luci-theme-vantage/dump.txt ]; then
+            cat logs/package/luci-theme-vantage/dump.txt
+          else
+            echo "No Vantage dump.txt found."
+          fi
+
           
 
       # 13. 检查自定义软件包源码
