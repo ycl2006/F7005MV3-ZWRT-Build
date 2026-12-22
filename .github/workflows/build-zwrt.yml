@@ -326,7 +326,8 @@ jobs:
           df -h > diagnostics/disk-space.txt
           ccache -s > diagnostics/ccache.txt 2>&1 || true
 
-      # 19. 检查并收集带版本号的固件
+
+      # 19. 检查并收集指定固件
       - name: Collect firmware
         if: success()
         shell: bash
@@ -334,38 +335,63 @@ jobs:
           set -euo pipefail
 
           SOURCE="zwrt/bin/targets/zte/zx279133"
-          SHORT_COMMIT="${{ needs.check-upstream.outputs.short_commit }}"
-
-          VERSION_NUMBER="$(
-            sed -n 's/^CONFIG_VERSION_NUMBER="\([^"]*\)"/\1/p' \
-              zwrt/.config | head -n1
-          )"
-
-          if [ -z "$VERSION_NUMBER" ]; then
-            echo "ERROR: CONFIG_VERSION_NUMBER not found in zwrt/.config"
-            exit 1
-          fi
-
-          VERSION="${VERSION_NUMBER}-r0-${SHORT_COMMIT}"
-
-          SOURCE_SYSUPGRADE="zwrt-zte-zx279133-zte_f7005mv3-squashfs-sysupgrade.bin"
-          SOURCE_INITRAMFS="zwrt-zte-zx279133-zte_f7005mv3-initramfs.itb"
-
-          SYSUPGRADE="zwrt-${VERSION}-zte-zx279133-zte_f7005mv3-squashfs-sysupgrade.bin"
-          INITRAMFS="zwrt-${VERSION}-zte-zx279133-zte_f7005mv3-initramfs.itb"
+          SYSUPGRADE_SOURCE="zwrt-zte-zx279133-zte_f7005mv3-squashfs-sysupgrade.bin"
+          INITRAMFS_SOURCE="zwrt-zte-zx279133-zte_f7005mv3-initramfs.itb"
 
           mkdir -p firmware
 
-          echo "===== Firmware version ====="
-          echo "$VERSION"
-
           echo "===== Verify firmware files ====="
+          test -f "$SOURCE/$SYSUPGRADE_SOURCE"
+          test -f "$SOURCE/$INITRAMFS_SOURCE"
 
-          test -f "$SOURCE/$SOURCE_SYSUPGRADE"
-          test -f "$SOURCE/$SOURCE_INITRAMFS"
+          echo "===== Read actual firmware revision ====="
 
-          cp "$SOURCE/$SOURCE_SYSUPGRADE" "firmware/$SYSUPGRADE"
-          cp "$SOURCE/$SOURCE_INITRAMFS" "firmware/$INITRAMFS"
+          REVISION=""
+
+          while IFS= read -r RELEASE_FILE; do
+            [ -f "$RELEASE_FILE" ] || continue
+
+            TARGET="$(sed -n "s/^DISTRIB_TARGET='\(.*\)'$/\1/p" "$RELEASE_FILE")"
+            [ "$TARGET" = "zte/zx279133" ] || continue
+
+            CURRENT_REVISION="$(sed -n "s/^DISTRIB_REVISION='\(.*\)'$/\1/p" "$RELEASE_FILE")"
+
+            if [[ ! "$CURRENT_REVISION" =~ ^r[0-9]+(\+[0-9]+)?-[0-9a-f]+$ ]]; then
+              echo "ERROR: Invalid firmware revision: $CURRENT_REVISION"
+              exit 1
+            fi
+
+            if [ -n "$REVISION" ] && [ "$REVISION" != "$CURRENT_REVISION" ]; then
+              echo "ERROR: Conflicting firmware revisions found"
+              echo "First: $REVISION"
+              echo "Other: $CURRENT_REVISION"
+              exit 1
+            fi
+
+            REVISION="$CURRENT_REVISION"
+            echo "Found revision: $REVISION"
+          done < <(
+            find zwrt/build_dir \
+              -type f \
+              -path '*/root-*/etc/openwrt_release' \
+              -print
+          )
+
+          if [ -z "$REVISION" ]; then
+            echo "ERROR: Cannot find firmware DISTRIB_REVISION"
+            exit 1
+          fi
+
+          echo "===== Prepare revision-based firmware filename ====="
+
+          SYSUPGRADE="zwrt-zte-zx279133-zte_f7005mv3-squashfs-sysupgrade-${REVISION}.bin"
+          INITRAMFS="$INITRAMFS_SOURCE"
+
+          cp "$SOURCE/$SYSUPGRADE_SOURCE" "firmware/$SYSUPGRADE"
+          cp "$SOURCE/$INITRAMFS_SOURCE" "firmware/$INITRAMFS"
+
+          echo "Firmware revision: $REVISION"
+          echo "Sysupgrade image: $SYSUPGRADE"
 
           cd firmware
 
@@ -378,6 +404,7 @@ jobs:
           echo "===== SHA256SUMS ====="
           cat sha256sums
 
+
       # 20. 上传固件 Artifact（Node.js 24）
       - name: Upload firmware artifacts
         if: success()
@@ -387,6 +414,7 @@ jobs:
           path: firmware/
           retention-days: 90
           if-no-files-found: error
+
 
       # 21. 发布 GitHub Release
       - name: Publish firmware release
@@ -399,36 +427,30 @@ jobs:
 
           DIR="firmware"
           SHORT_COMMIT="${{ needs.check-upstream.outputs.short_commit }}"
+          TAG="zwrt-$(date -u +%Y%m%d-%H%M)-run${GITHUB_RUN_NUMBER}"
 
-          VERSION_NUMBER="$(
-            sed -n 's/^CONFIG_VERSION_NUMBER="\([^"]*\)"/\1/p' \
-              zwrt/.config | head -n1
-          )"
+          mapfile -t SYSUPGRADE_FILES < <(
+            find "$DIR" -maxdepth 1 -type f \
+              -regextype posix-extended \
+              -regex '.*/.*-r[0-9]+(\+[0-9]+)?-[0-9a-f]+\.bin'
+          )
 
-          if [ -z "$VERSION_NUMBER" ]; then
-            echo "ERROR: CONFIG_VERSION_NUMBER not found in zwrt/.config"
+          if [ "${#SYSUPGRADE_FILES[@]}" -ne 1 ]; then
+            echo "ERROR: Expected exactly one revision-based sysupgrade image"
+            find "$DIR" -maxdepth 1 -type f -print
             exit 1
           fi
 
-          VERSION="${VERSION_NUMBER}-r0-${SHORT_COMMIT}"
-
-          TAG="zwrt-$(date -u +%Y%m%d-%H%M)-run${GITHUB_RUN_NUMBER}"
-
-          SYSUPGRADE="$DIR/zwrt-${VERSION}-zte-zx279133-zte_f7005mv3-squashfs-sysupgrade.bin"
-          INITRAMFS="$DIR/zwrt-${VERSION}-zte-zx279133-zte_f7005mv3-initramfs.itb"
-          SHA256SUMS="$DIR/sha256sums"
+          SYSUPGRADE="${SYSUPGRADE_FILES[0]}"
+          INITRAMFS="$DIR/zwrt-zte-zx279133-zte_f7005mv3-initramfs.itb"
 
           FILES=(
             "$SYSUPGRADE"
             "$INITRAMFS"
-            "$SHA256SUMS"
+            "$DIR/sha256sums"
           )
 
-          echo "===== Firmware version ====="
-          echo "$VERSION"
-
           echo "===== Verify release files ====="
-
           for file in "${FILES[@]}"; do
             test -f "$file"
             ls -lh "$file"
@@ -438,13 +460,35 @@ jobs:
             --title "ZWRT-F7005MV3 (${SHORT_COMMIT})" \
             --notes "F7005MV3 ZWRT 自动编译固件。
 
-          Firmware version: ${VERSION}
           Upstream commit: $(cat zwrt-commit.txt)
+          Firmware revision: $(basename "$SYSUPGRADE" .bin | grep -oE 'r[0-9]+(\+[0-9]+)?-[0-9a-f]+$')
           Build run: ${GITHUB_RUN_NUMBER}
           Build time: $(date -u '+%Y-%m-%d %H:%M UTC')" \
             --latest
 
-          echo "Release published successfully."
+          echo "===== Verify GitHub Release SHA256 digest ====="
+
+          RELEASE_JSON="$(gh api \
+            "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}")"
+
+          ASSET_NAME="$(basename "$SYSUPGRADE")"
+
+          DIGEST="$(jq -r \
+            --arg name "$ASSET_NAME" \
+            '.assets[] | select(.name == $name) | .digest // empty' \
+            <<< "$RELEASE_JSON")"
+
+          if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "ERROR: GitHub Release does not provide a valid SHA256 digest"
+            echo "Asset: $ASSET_NAME"
+            echo "Digest: ${DIGEST:-missing}"
+            exit 1
+          fi
+
+          echo "Asset: $ASSET_NAME"
+          echo "GitHub digest: $DIGEST"
+          echo "Release published and verified successfully."
+
 
       # 22. 上传诊断资料（Node.js 24）
       - name: Upload diagnostic artifacts
