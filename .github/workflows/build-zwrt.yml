@@ -2,13 +2,11 @@
 name: F7005MV3 ZWRT Build
 
 'on':
-  # 手动编译
   workflow_dispatch:
 
-  # 每30分钟检查一次上游更新
   schedule:
     - cron: '7,37 * * * *'
-    
+
 permissions:
   contents: write
   actions: write
@@ -18,9 +16,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+
+  # ==========================================
+  # 1. 检查上游更新
+  # ==========================================
   check-upstream:
     name: Check upstream ZWRT updates
     runs-on: ubuntu-24.04
+
     outputs:
       should_build: ${{ steps.compare.outputs.should_build }}
       commit: ${{ steps.compare.outputs.commit }}
@@ -66,10 +69,14 @@ jobs:
             echo "No upstream update. Build skipped."
           fi
 
+  # ==========================================
+  # 2. 编译 F7005MV3
+  # ==========================================
   build:
     name: Build F7005MV3
     needs: check-upstream
     if: needs.check-upstream.outputs.should_build == 'true'
+
     runs-on: ubuntu-24.04
     timeout-minutes: 360
 
@@ -78,13 +85,14 @@ jobs:
       FORCE_UNSAFE_CONFIGURE: 1
 
     steps:
-      # 1. 获取自己的编译配置
+
+      # 1. 获取编译配置
       - name: Checkout build configuration
         uses: actions/checkout@v6.0.3
         with:
           ref: main
           fetch-depth: 0
-          
+
       # 2. 清理 Runner 磁盘
       - name: Free disk space
         run: |
@@ -140,12 +148,12 @@ jobs:
           git checkout --detach FETCH_HEAD
 
           git rev-parse HEAD | tee ../zwrt-commit.txt
-          
-      # 7. 准备固件自定义文件
+
+      # 7. 准备自定义文件
       - name: Prepare custom firmware files
         working-directory: zwrt
         run: |
-          set -e
+          set -euo pipefail
 
           mkdir -p files
           cp -a ../files/. files/
@@ -191,17 +199,19 @@ jobs:
       - name: Update and install feeds
         working-directory: zwrt
         run: |
-          set -e
+          set -euo pipefail
+
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
-      # 13. 检查自定义软件包
+      # 13. 检查自定义软件包源码
       - name: Verify custom packages
         working-directory: zwrt
         run: |
-          set -e
+          set -euo pipefail
 
           echo "===== Vantage theme ====="
+
           find package feeds -name Makefile -print \
             | grep -i vantage
 
@@ -209,6 +219,7 @@ jobs:
             package feeds
 
           echo "===== Autoreboot ====="
+
           test -f package/luci-app-autoreboot/Makefile
 
           grep -n 'define Package/luci-app-autoreboot' \
@@ -218,12 +229,13 @@ jobs:
       - name: Configure F7005MV3
         working-directory: zwrt
         run: |
-          set -e
+          set -euo pipefail
 
           cp ../configs/f7005mv3.config .config
           make defconfig
 
           echo "===== Target configuration ====="
+
           grep -E \
             'CONFIG_TARGET_zte=|CONFIG_TARGET_zte_zx279133=|CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005mv3=' \
             .config
@@ -232,14 +244,42 @@ jobs:
           grep -q '^CONFIG_TARGET_zte_zx279133=y$' .config
           grep -q '^CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005mv3=y$' .config
 
-          echo "===== Custom package configuration ====="
-          grep -E \
-            'CONFIG_PACKAGE_luci-theme-vantage=|CONFIG_PACKAGE_luci-i18n-vantage-theme-zh-cn=|CONFIG_PACKAGE_luci-app-autoreboot=' \
-            .config
+          echo "===== Verify custom packages ====="
 
-          grep -q '^CONFIG_PACKAGE_luci-theme-vantage=y$' .config
-          grep -q '^CONFIG_PACKAGE_luci-i18n-vantage-theme-zh-cn=y$' .config
-          grep -q '^CONFIG_PACKAGE_luci-app-autoreboot=y$' .config
+          for pkg in \
+            luci-theme-vantage \
+            luci-i18n-vantage-theme-zh-cn \
+            luci-app-autoreboot \
+            firewall4 \
+            luci-app-ttyd \
+            luci-i18n-ttyd-zh-cn \
+            luci-app-upnp \
+            luci-i18n-upnp-zh-cn \
+            luci-app-wol \
+            luci-i18n-wol-zh-cn \
+            luci-app-zte-iptv \
+            luci-i18n-zte-iptv-zh-cn \
+            luci-app-flowproxy \
+            luci-i18n-flowproxy-zh-cn \
+            iperf3 \
+            tcpdump \
+            htop \
+            curl \
+            nano \
+            rsync
+          do
+            if grep -q "^CONFIG_PACKAGE_${pkg}=y$" .config; then
+              echo "OK: $pkg"
+            else
+              echo "ERROR: $pkg is not enabled"
+              exit 1
+            fi
+          done
+
+          if grep -q '^CONFIG_PACKAGE_firewall=y$' .config; then
+            echo "ERROR: Legacy firewall package is enabled"
+            exit 1
+          fi
 
           echo "===== Device configuration verified ====="
 
@@ -280,7 +320,6 @@ jobs:
 
           df -h > diagnostics/disk-space.txt
           ccache -s > diagnostics/ccache.txt 2>&1 || true
-
 
       # 19. 检查并收集指定固件
       - name: Collect firmware
@@ -326,7 +365,7 @@ jobs:
           retention-days: 90
           if-no-files-found: error
 
-      # 21. 发布指定固件文件到 GitHub Releases
+      # 21. 发布 GitHub Release
       - name: Publish firmware release
         if: success()
         env:
@@ -362,8 +401,7 @@ jobs:
 
           echo "Release published successfully."
 
-
-      # 21. 上传诊断资料
+      # 22. 上传诊断资料
       - name: Upload diagnostic artifacts
         if: always()
         uses: actions/upload-artifact@v5
@@ -372,7 +410,8 @@ jobs:
           path: diagnostics/
           retention-days: 90
           if-no-files-found: ignore
-          
+
+      # 23. 保存成功编译的上游 Commit
       - name: Save successful upstream commit
         if: success()
         run: |
@@ -391,42 +430,43 @@ jobs:
             git commit -m "chore: update last successful ZWRT commit"
             git push origin HEAD:main
           fi
-          
-    # 22. 旧固件记录清理
+
+  # ==========================================
+  # 3. 清理旧 Actions 记录和 Releases
+  # ==========================================
   cleanup:
-    name: Cleanup old builds and records
+    name: Cleanup old builds and releases
     needs: [check-upstream, build]
     if: always() && needs.check-upstream.result == 'success'
     runs-on: ubuntu-24.04
 
     steps:
-      - name: Keep latest 5 firmware builds
+      - name: Keep latest 5 firmware builds and releases
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
 
-          echo "===== Find workflow runs ====="
+          declare -A KEEP_RUNS
+          KEEP_COUNT=0
+
+          echo "======================================"
+          echo "1. Find workflow runs"
+          echo "======================================"
 
           mapfile -t RUNS < <(
             gh api --paginate \
-              "repos/${GITHUB_REPOSITORY}/actions/workflows/build-zwrt.yml/runs?per_page=100&status=completed" \
-              --jq '.workflow_runs[] | [.id, .created_at] | @tsv'
+              "repos/${GITHUB_REPOSITORY}/actions/workflows/build-zwrt.yml/runs?per_page=100" \
+              --jq '.workflow_runs[] | [.id, .run_number, .created_at, .status] | @tsv'
           )
 
-          declare -A KEEP
-          KEEP_COUNT=0
-
-          echo "===== Find latest 5 firmware builds ====="
+          echo "======================================"
+          echo "2. Keep latest 5 firmware builds"
+          echo "======================================"
 
           for entry in "${RUNS[@]}"; do
-            IFS=$'\t' read -r RUN_ID CREATED_AT <<< "$entry"
-
-            # 正在运行的任务暂不删除
-            if [[ "$RUN_ID" == "$GITHUB_RUN_ID" ]]; then
-              echo "CURRENT: $RUN_ID"
-            fi
+            IFS=$'\t' read -r RUN_ID RUN_NUMBER CREATED_AT STATUS <<< "$entry"
 
             HAS_FIRMWARE="$(
               gh api \
@@ -436,32 +476,79 @@ jobs:
 
             if [ "$HAS_FIRMWARE" = "true" ]; then
               if [ "$KEEP_COUNT" -lt 5 ]; then
-                KEEP["$RUN_ID"]=1
+                KEEP_RUNS["$RUN_ID"]=1
                 KEEP_COUNT=$((KEEP_COUNT + 1))
-                echo "KEEP: $RUN_ID ($CREATED_AT)"
+                echo "KEEP: Run $RUN_NUMBER / $RUN_ID ($CREATED_AT)"
+              else
+                echo "OLD: Run $RUN_NUMBER / $RUN_ID"
               fi
             fi
           done
 
-          echo "===== Delete old workflow records ====="
+          echo "Retained firmware builds: $KEEP_COUNT"
+
+          echo "======================================"
+          echo "3. Delete old completed workflow runs"
+          echo "======================================"
 
           for entry in "${RUNS[@]}"; do
-            IFS=$'\t' read -r RUN_ID CREATED_AT <<< "$entry"
+            IFS=$'\t' read -r RUN_ID RUN_NUMBER CREATED_AT STATUS <<< "$entry"
 
-            # 绝不删除当前正在执行的任务
+            # Never delete the current workflow run
             if [[ "$RUN_ID" == "$GITHUB_RUN_ID" ]]; then
+              echo "SKIP CURRENT: $RUN_ID"
               continue
             fi
 
-            if [[ -n "${KEEP[$RUN_ID]+yes}" ]]; then
+            # Never delete another running or pending workflow
+            if [[ "$STATUS" != "completed" ]]; then
+              echo "SKIP ACTIVE: $RUN_ID ($STATUS)"
               continue
             fi
 
-            echo "DELETE: $RUN_ID ($CREATED_AT)"
+            if [[ -n "${KEEP_RUNS[$RUN_ID]+yes}" ]]; then
+              continue
+            fi
+
+            echo "DELETE RUN: $RUN_ID ($CREATED_AT)"
 
             gh api --method DELETE \
               "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}"
           done
 
-          echo "===== Cleanup completed ====="
+          echo "======================================"
+          echo "4. Keep latest 5 GitHub Releases"
+          echo "======================================"
+
+          mapfile -t RELEASES < <(
+            gh release list --limit 100 \
+              --json tagName,createdAt,isDraft,isPrerelease \
+              --jq '.[] |
+                select(.tagName | startswith("zwrt-")) |
+                select(.isDraft == false and .isPrerelease == false) |
+                [.tagName, .createdAt] | @tsv'
+          )
+
+          RELEASE_COUNT=0
+
+          for entry in "${RELEASES[@]}"; do
+            IFS=$'\t' read -r TAG CREATED_AT <<< "$entry"
+
+            if [ "$RELEASE_COUNT" -lt 5 ]; then
+              RELEASE_COUNT=$((RELEASE_COUNT + 1))
+              echo "KEEP RELEASE: $TAG ($CREATED_AT)"
+            else
+              echo "DELETE RELEASE: $TAG ($CREATED_AT)"
+
+              gh release delete "$TAG" \
+                --cleanup-tag \
+                --yes
+            fi
+          done
+
+          echo "======================================"
+          echo "5. Cleanup completed"
+          echo "======================================"
+
           echo "Retained firmware builds: $KEEP_COUNT"
+          echo "Retained GitHub releases: $RELEASE_COUNT"
