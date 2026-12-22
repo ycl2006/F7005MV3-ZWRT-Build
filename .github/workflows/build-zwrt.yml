@@ -789,6 +789,28 @@ jobs:
           echo "SUCCESS: Host sed is ready."
 
           # ------------------------------------------
+          # Prepare target toolchain
+          # ------------------------------------------
+          echo "===== Prepare target toolchain ====="
+
+          make toolchain/install -j"$(nproc)" V=s
+
+          echo "===== Verify libgcc runtime library ====="
+
+          shopt -s nullglob
+          LIBGCC_FILES=(staging_dir/toolchain-*/lib/libgcc_s.so.*)
+
+          if [ "${#LIBGCC_FILES[@]}" -eq 0 ]; then
+            echo "ERROR: libgcc_s.so.* is missing after toolchain/install."
+            find staging_dir -name 'libgcc_s.so*' -print || true
+            exit 1
+          fi
+
+          printf 'OK: %s\n' "${LIBGCC_FILES[@]}"
+
+          echo "SUCCESS: Target toolchain is ready."
+
+          # ------------------------------------------
           # Build autoreboot separately
           # ------------------------------------------
 
