@@ -22,9 +22,11 @@ jobs:
       FORCE_UNSAFE_CONFIGURE: 1
 
     steps:
+      # 1. 获取自己的编译配置
       - name: Checkout build configuration
         uses: actions/checkout@v4
 
+      # 2. 清理 GitHub Runner 磁盘
       - name: Free disk space
         run: |
           sudo rm -rf /usr/share/dotnet
@@ -32,6 +34,7 @@ jobs:
           sudo rm -rf /opt/ghc
           df -h
 
+      # 3. 安装编译依赖
       - name: Install build dependencies
         run: |
           sudo apt-get update
@@ -50,6 +53,11 @@ jobs:
             squashfs-tools subversion swig texinfo uglifyjs unzip \
             wget xmlto xxd zlib1g-dev zstd
 
+      # 4. 创建 ccache 目录
+      - name: Prepare ccache
+        run: mkdir -p .ccache
+
+      # 5. 恢复 ccache
       - name: Restore ccache
         uses: actions/cache@v4
         with:
@@ -58,6 +66,7 @@ jobs:
           restore-keys: |
             zwrt-f7005-ccache-${{ runner.os }}-
 
+      # 6. 下载 ZWRT 源码
       - name: Clone ZWRT next
         run: |
           git clone --depth=1 --branch next \
@@ -65,6 +74,11 @@ jobs:
           cd zwrt
           git rev-parse HEAD | tee ../zwrt-commit.txt
 
+      # 7. 创建下载缓存目录
+      - name: Prepare download cache
+        run: mkdir -p zwrt/dl
+
+      # 8. 恢复源码下载缓存
       - name: Restore download cache
         uses: actions/cache@v4
         with:
@@ -73,51 +87,85 @@ jobs:
           restore-keys: |
             zwrt-f7005-dl-${{ runner.os }}-
 
+      # 9. 更新软件源
       - name: Update and install feeds
         working-directory: zwrt
         run: |
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
+      # 10. 配置 F7005MV3
       - name: Configure F7005MV3
         working-directory: zwrt
         run: |
           cp ../configs/f7005mv3.config .config
           make defconfig
 
+          echo "===== Target configuration ====="
           grep -E \
             'CONFIG_TARGET_zte=|CONFIG_TARGET_zte_zx279133=|CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005mv3=' \
             .config
 
           grep -q '^CONFIG_TARGET_zte=y$' .config
           grep -q '^CONFIG_TARGET_zte_zx279133=y$' .config
-          grep -q '^CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005mv3=y$' .config
+          grep -q '^CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005mv3=y$'
 
+      # 11. 下载编译所需源码包
       - name: Download source packages
         working-directory: zwrt
         run: |
           make download -j4
 
+      # 12. 编译固件
       - name: Build firmware
         working-directory: zwrt
         run: |
           export CCACHE_DIR="$GITHUB_WORKSPACE/.ccache"
           ccache -M 5G
-          make -j$(nproc)
+          make -j$(nproc) || make -j2 V=s
 
+      # 13. 显示缓存统计
       - name: Show ccache statistics
         if: always()
         run: |
           ccache -s || true
 
+      # 14. 保存编译日志和源码版本
+      - name: Collect build information
+        if: always()
+        run: |
+          mkdir -p diagnostics
+          cp zwrt-commit.txt diagnostics/ 2>/dev/null || true
+          cp zwrt/.config diagnostics/ 2>/dev/null || true
+          cp zwrt/tmp/.config-package.in diagnostics/ 2>/dev/null || true
+          df -h > diagnostics/disk-space.txt
+          ccache -s > diagnostics/ccache.txt 2>&1 || true
+
+      # 15. 检查并收集固件
       - name: Collect firmware
         if: success()
         run: |
           mkdir -p firmware
+
           cp -a zwrt/bin/targets/zte/zx279133/. firmware/
-          find firmware -type f -maxdepth 3 -printf '%p %s bytes\n'
+
+          echo "===== Firmware files ====="
+          find firmware -maxdepth 3 -type f -printf '%p %s bytes\n'
+
+          if ! find firmware -type f -name '*sysupgrade.bin' \
+            -print -quit | grep -q .; then
+            echo "ERROR: No sysupgrade image found"
+            exit 1
+          fi
+
           cp zwrt-commit.txt firmware/
 
+          cd firmware
+          find . -type f ! -name SHA256SUMS -print0 \
+            | sort -z \
+            | xargs -0 sha256sum > SHA256SUMS
+
+      # 16. 上传固件
       - name: Upload firmware artifacts
         if: success()
         uses: actions/upload-artifact@v4
@@ -126,3 +174,13 @@ jobs:
           path: firmware/
           retention-days: 14
           if-no-files-found: error
+
+      # 17. 保存诊断资料
+      - name: Upload diagnostic artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: F7005MV3-Diagnostics-${{ github.run_number }}
+          path: diagnostics/
+          retention-days: 7
+          if-no-files-found: ignore
