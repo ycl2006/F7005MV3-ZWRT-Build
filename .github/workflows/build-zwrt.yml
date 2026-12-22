@@ -3,7 +3,6 @@ name: F7005MV3 ZWRT Build
 
 'on':
   workflow_dispatch:
-
   schedule:
     - cron: '7,37 * * * *'
 
@@ -66,7 +65,7 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" != "schedule" ] || \
              [ "$UPSTREAM_COMMIT" != "$LAST_COMMIT" ]; then
             echo "should_build=true" >> "$GITHUB_OUTPUT"
-            echo "New version detected or manual build requested."
+            echo "Build required."
           else
             echo "should_build=false" >> "$GITHUB_OUTPUT"
             echo "No upstream update. Build skipped."
@@ -166,14 +165,13 @@ jobs:
           test -f files/etc/uci-defaults/zzz-f7005mv3-defaults
           chmod 755 files/etc/uci-defaults/zzz-f7005mv3-defaults
 
+          test -f files/etc/apk/keys/public-key.pem
+          test -f files/etc/apk/repositories.d/zwrt-builder.list
+
           echo "===== Custom files ====="
           find files -type f
 
-          test -f files/etc/apk/keys/public-key.pem
-          test -f files/etc/apk/repositories.d/zwrt-builder.list
-          test -f files/etc/uci-defaults/zzz-f7005mv3-defaults
-
-          echo "===== Custom files verified ====="
+          echo "Custom files verified."
 
       # 8. 创建下载缓存目录
       - name: Prepare download cache
@@ -197,6 +195,8 @@ jobs:
       # 11. 添加自动重启插件
       - name: Add autoreboot
         run: |
+          set -euo pipefail
+
           git clone --depth=1 \
             https://github.com/f8q8/luci-app-autoreboot.git \
             zwrt/package/luci-app-autoreboot
@@ -213,6 +213,7 @@ jobs:
       # 13. 检查自定义软件包源码
       - name: Verify custom packages
         working-directory: zwrt
+        shell: bash
         run: |
           set -euo pipefail
 
@@ -224,15 +225,34 @@ jobs:
           grep -R -n 'define Package/luci-theme-vantage' \
             package feeds
 
-          echo "===== Autoreboot ====="
+          echo "===== Autoreboot package ====="
 
-          test -f package/luci-app-autoreboot/Makefile
-          grep -n 'define Package/luci-app-autoreboot' \
-            package/luci-app-autoreboot/Makefile
+          PKG="package/luci-app-autoreboot"
+
+          test -s "$PKG/Makefile"
+
+          grep -q 'PKG_NAME:=luci-app-autoreboot' \
+            "$PKG/Makefile"
+
+          grep -q 'define Package/luci-app-autoreboot/install' \
+            "$PKG/Makefile"
+
+          for file in \
+            files/root/etc/config/autoreboot \
+            files/root/etc/init.d/autoreboot \
+            files/root/usr/lib/lua/luci/model/cbi/autoreboot.lua \
+            files/root/usr/lib/lua/luci/controller/autoreboot.lua
+          do
+            test -s "$PKG/$file"
+            echo "OK: $file"
+          done
+
+          echo "Autoreboot source verified."
 
       # 14. 配置 F7005MV3
       - name: Configure F7005MV3
         working-directory: zwrt
+        shell: bash
         run: |
           set -euo pipefail
 
@@ -252,9 +272,9 @@ jobs:
           echo "===== Verify custom packages ====="
 
           for pkg in \
+            luci-app-autoreboot \
             luci-theme-vantage \
             luci-i18n-vantage-theme-zh-cn \
-            luci-app-autoreboot \
             firewall4 \
             luci-app-ttyd \
             luci-i18n-ttyd-zh-cn \
@@ -306,13 +326,51 @@ jobs:
 
           make -j"$(nproc)" V=s 2>&1 | tee ../build.log
 
-      # 17. 显示缓存统计
+      # 17. 检查自动重启是否进入固件
+      - name: Verify autoreboot package build
+        working-directory: zwrt
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "===== Find autoreboot package ====="
+
+          find bin/packages -type f \
+            \( -name 'luci-app-autoreboot*.apk' \
+            -o -name 'luci-app-autoreboot*.ipk' \) \
+            -print
+
+          echo "===== Find installed autoreboot files ====="
+
+          find build_dir -type f \
+            \( -path '*/etc/init.d/autoreboot' \
+            -o -path '*/etc/config/autoreboot' \
+            -o -path '*/usr/lib/lua/luci/model/cbi/autoreboot.lua' \
+            -o -path '*/usr/lib/lua/luci/controller/autoreboot.lua' \) \
+            -print
+
+          INIT_FILE="$(find build_dir -type f \
+            -path '*/etc/init.d/autoreboot' -print -quit)"
+
+          CONFIG_FILE="$(find build_dir -type f \
+            -path '*/etc/config/autoreboot' -print -quit)"
+
+          if [ -z "$INIT_FILE" ] || [ -z "$CONFIG_FILE" ]; then
+            echo "ERROR: Autoreboot files are missing from build output"
+            exit 1
+          fi
+
+          echo "Autoreboot package build verified."
+          echo "Init script: $INIT_FILE"
+          echo "Config file: $CONFIG_FILE"
+
+      # 18. 显示缓存统计
       - name: Show ccache statistics
         if: always()
         run: |
           ccache -s || true
 
-      # 18. 收集诊断资料
+      # 19. 收集诊断资料
       - name: Collect build information
         if: always()
         run: |
@@ -326,7 +384,7 @@ jobs:
           df -h > diagnostics/disk-space.txt
           ccache -s > diagnostics/ccache.txt 2>&1 || true
 
-      # 19. 检查并收集指定固件
+      # 20. 检查并收集指定固件
       - name: Collect firmware
         if: success()
         shell: bash
@@ -420,7 +478,7 @@ jobs:
           echo "===== SHA256SUMS ====="
           cat sha256sums
 
-      # 20. 上传固件 Artifact（Node.js 24）
+      # 21. 上传固件 Artifact
       - name: Upload firmware artifacts
         if: success()
         uses: actions/upload-artifact@v6
@@ -430,7 +488,7 @@ jobs:
           retention-days: 90
           if-no-files-found: error
 
-      # 21. 发布 GitHub Release
+      # 22. 发布 GitHub Release
       - name: Publish firmware release
         if: success()
         env:
@@ -514,7 +572,7 @@ jobs:
           echo "Asset: $ASSET_NAME"
           echo "Digest: $DIGEST"
 
-      # 22. 上传诊断资料（Node.js 24）
+      # 23. 上传诊断资料
       - name: Upload diagnostic artifacts
         if: always()
         uses: actions/upload-artifact@v6
@@ -524,7 +582,7 @@ jobs:
           retention-days: 90
           if-no-files-found: ignore
 
-      # 23. 保存成功编译的上游 Commit
+      # 24. 保存成功编译的上游 Commit
       - name: Save successful upstream commit
         if: success()
         run: |
@@ -607,13 +665,11 @@ jobs:
           for entry in "${RUNS[@]}"; do
             IFS=$'\t' read -r RUN_ID RUN_NUMBER CREATED_AT STATUS <<< "$entry"
 
-            # Never delete the current workflow run
             if [[ "$RUN_ID" == "$GITHUB_RUN_ID" ]]; then
               echo "SKIP CURRENT: $RUN_ID"
               continue
             fi
 
-            # Never delete another running or pending workflow
             if [[ "$STATUS" != "completed" ]]; then
               echo "SKIP ACTIVE: $RUN_ID ($STATUS)"
               continue
