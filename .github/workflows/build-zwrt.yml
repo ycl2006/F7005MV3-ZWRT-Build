@@ -62,7 +62,7 @@ jobs:
 
       # 5. 恢复 ccache
       - name: Restore ccache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: .ccache
           key: zwrt-f7005-ccache-${{ runner.os }}-${{ github.run_id }}
@@ -103,7 +103,7 @@ jobs:
 
       # 9. 恢复下载缓存
       - name: Restore download cache
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: zwrt/dl
           key: zwrt-f7005-dl-${{ runner.os }}-${{ github.run_id }}
@@ -258,7 +258,7 @@ jobs:
       # 21. 上传诊断资料
       - name: Upload diagnostic artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: F7005MV3-Diagnostics-${{ github.run_number }}
           path: diagnostics/
