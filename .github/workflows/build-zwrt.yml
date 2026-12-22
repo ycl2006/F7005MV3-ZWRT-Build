@@ -327,6 +327,7 @@ jobs:
           ccache -s > diagnostics/ccache.txt 2>&1 || true
 
 
+
       # 19. 检查并收集指定固件
       - name: Collect firmware
         if: success()
@@ -341,12 +342,13 @@ jobs:
           mkdir -p firmware
 
           echo "===== Verify firmware files ====="
-          test -f "$SOURCE/$SYSUPGRADE_SOURCE"
-          test -f "$SOURCE/$INITRAMFS_SOURCE"
+          test -s "$SOURCE/$SYSUPGRADE_SOURCE"
+          test -s "$SOURCE/$INITRAMFS_SOURCE"
 
           echo "===== Read actual firmware revision ====="
 
           REVISION=""
+          UPSTREAM_COMMIT="$(cat zwrt-commit.txt)"
 
           while IFS= read -r RELEASE_FILE; do
             [ -f "$RELEASE_FILE" ] || continue
@@ -369,7 +371,6 @@ jobs:
             fi
 
             REVISION="$CURRENT_REVISION"
-            echo "Found revision: $REVISION"
           done < <(
             find zwrt/build_dir \
               -type f \
@@ -382,23 +383,29 @@ jobs:
             exit 1
           fi
 
-          echo "===== Prepare revision-based firmware filename ====="
+          REVISION_HASH="${REVISION##*-}"
+
+          if [[ "$UPSTREAM_COMMIT" != "$REVISION_HASH"* ]]; then
+            echo "ERROR: Firmware revision does not match upstream commit"
+            echo "Upstream: $UPSTREAM_COMMIT"
+            echo "Firmware: $REVISION"
+            exit 1
+          fi
+
+          echo "===== Firmware revision verified ====="
+          echo "Upstream commit: $UPSTREAM_COMMIT"
+          echo "Firmware revision: $REVISION"
 
           SYSUPGRADE="zwrt-zte-zx279133-zte_f7005mv3-squashfs-sysupgrade-${REVISION}.bin"
-          INITRAMFS="$INITRAMFS_SOURCE"
 
           cp "$SOURCE/$SYSUPGRADE_SOURCE" "firmware/$SYSUPGRADE"
-          cp "$SOURCE/$INITRAMFS_SOURCE" "firmware/$INITRAMFS"
-
-          echo "Firmware revision: $REVISION"
-          echo "Sysupgrade image: $SYSUPGRADE"
+          cp "$SOURCE/$INITRAMFS_SOURCE" "firmware/$INITRAMFS_SOURCE"
 
           cd firmware
 
-          echo "===== Generate SHA256SUMS ====="
-          sha256sum "$SYSUPGRADE" "$INITRAMFS" > sha256sums
+          sha256sum "$SYSUPGRADE" "$INITRAMFS_SOURCE" > sha256sums
 
-          echo "===== Final release files ====="
+          echo "===== Final firmware files ====="
           ls -lh
 
           echo "===== SHA256SUMS ====="
@@ -414,6 +421,7 @@ jobs:
           path: firmware/
           retention-days: 90
           if-no-files-found: error
+
 
 
       # 21. 发布 GitHub Release
@@ -443,30 +451,35 @@ jobs:
 
           SYSUPGRADE="${SYSUPGRADE_FILES[0]}"
           INITRAMFS="$DIR/zwrt-zte-zx279133-zte_f7005mv3-initramfs.itb"
+          SHA256SUMS="$DIR/sha256sums"
 
-          FILES=(
-            "$SYSUPGRADE"
-            "$INITRAMFS"
-            "$DIR/sha256sums"
-          )
+          test -s "$SYSUPGRADE"
+          test -s "$INITRAMFS"
+          test -s "$SHA256SUMS"
 
-          echo "===== Verify release files ====="
-          for file in "${FILES[@]}"; do
-            test -f "$file"
-            ls -lh "$file"
-          done
+          REVISION="$(basename "$SYSUPGRADE" .bin)"
+          REVISION="${REVISION##*-sysupgrade-}"
 
-          gh release create "$TAG" "${FILES[@]}" \
+          echo "===== Release information ====="
+          echo "Tag: $TAG"
+          echo "Commit: $SHORT_COMMIT"
+          echo "Revision: $REVISION"
+          echo "Sysupgrade: $(basename "$SYSUPGRADE")"
+
+          gh release create "$TAG" \
+            "$SYSUPGRADE" \
+            "$INITRAMFS" \
+            "$SHA256SUMS" \
             --title "ZWRT-F7005MV3 (${SHORT_COMMIT})" \
             --notes "F7005MV3 ZWRT 自动编译固件。
 
           Upstream commit: $(cat zwrt-commit.txt)
-          Firmware revision: $(basename "$SYSUPGRADE" .bin | grep -oE 'r[0-9]+(\+[0-9]+)?-[0-9a-f]+$')
+          Firmware revision: ${REVISION}
           Build run: ${GITHUB_RUN_NUMBER}
           Build time: $(date -u '+%Y-%m-%d %H:%M UTC')" \
             --latest
 
-          echo "===== Verify GitHub Release SHA256 digest ====="
+          echo "===== Verify GitHub Release assets ====="
 
           RELEASE_JSON="$(gh api \
             "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}")"
@@ -479,16 +492,15 @@ jobs:
             <<< "$RELEASE_JSON")"
 
           if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-            echo "ERROR: GitHub Release does not provide a valid SHA256 digest"
+            echo "ERROR: GitHub Release SHA256 digest is missing or invalid"
             echo "Asset: $ASSET_NAME"
             echo "Digest: ${DIGEST:-missing}"
             exit 1
           fi
 
+          echo "===== Release verification successful ====="
           echo "Asset: $ASSET_NAME"
-          echo "GitHub digest: $DIGEST"
-          echo "Release published and verified successfully."
-
+          echo "Digest: $DIGEST"
 
       # 22. 上传诊断资料（Node.js 24）
       - name: Upload diagnostic artifacts
