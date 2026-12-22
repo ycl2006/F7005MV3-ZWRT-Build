@@ -265,6 +265,7 @@ jobs:
 
           echo "Autoreboot source verified."
 
+     
       # 14. 配置 F7005MV3
       - name: Configure F7005MV3
         working-directory: zwrt
@@ -272,32 +273,45 @@ jobs:
         run: |
           set -euo pipefail
 
+          echo "======================================"
+          echo "F7005MV3 CONFIGURATION"
+          echo "======================================"
+
+          # ------------------------------------------
+          # Load configuration fragment
+          # ------------------------------------------
+
           cp ../configs/f7005mv3.config .config
 
           echo "===== Initial configuration ====="
+
           make defconfig
 
-          echo "===== Verify autoreboot package registration ====="
-
-          if ! grep -q 'config PACKAGE_luci-app-autoreboot' tmp/.config-package.in; then
-            echo "ERROR: Autoreboot package was not registered in Kconfig."
-            exit 1
-          fi
-
-          echo "OK: Autoreboot package registered."
-
-          grep -q '^CONFIG_PACKAGE_luci-app-autoreboot=y$' .config || {
-            echo "ERROR: Autoreboot is not enabled in .config"
-            exit 1
-          }
-
-          echo "OK: Autoreboot enabled."
-
           # ------------------------------------------
-          # Remove all themes except Vantage
+          # Verify package registration
           # ------------------------------------------
 
-                    echo "===== Remove all themes except Vantage ====="
+          echo "===== Verify custom package registration ====="
+
+          for pkg in \
+            luci-app-autoreboot \
+            luci-theme-vantage \
+            luci-app-zte-iptv \
+            luci-app-flowproxy
+          do
+            if ! grep -q "^config PACKAGE_${pkg}$" tmp/.config-package.in; then
+              echo "ERROR: Package not registered: $pkg"
+              exit 1
+            fi
+
+            echo "OK: $pkg registered"
+          done
+
+          # ------------------------------------------
+          # Disable all themes except Vantage
+          # ------------------------------------------
+
+          echo "===== Disable unwanted themes ====="
 
           clean_themes() {
             local symbol
@@ -315,38 +329,43 @@ jobs:
                   ;;
                 *)
                   echo "DISABLE: $pkg"
+
                   sed -i "/^CONFIG_PACKAGE_${pkg}=y$/d" .config
-                  echo "# CONFIG_PACKAGE_${pkg} is not set" >> .config
+
+                  if ! grep -q "^# CONFIG_PACKAGE_${pkg} is not set$" .config; then
+                    echo "# CONFIG_PACKAGE_${pkg} is not set" >> .config
+                  fi
                   ;;
               esac
+
             done < <(
               grep -E '^CONFIG_PACKAGE_(luci-theme-[^=]+|luci-i18n-[^=]*theme[^=]*)=y$' .config || true
             )
           }
 
-          # First cleanup
           clean_themes
-          # Rebuild configuration
-          echo "===== Rebuild configuration ====="
-          make defconfig
 
-          # Second cleanup: remove themes restored by defconfig
-          echo "===== Final theme cleanup ====="
-          clean_themes
+          # ------------------------------------------
+          # Synchronize configuration
+          # ------------------------------------------
+
+          echo "===== Synchronize final configuration ====="
+
+          make defconfig
 
           # ------------------------------------------
           # Verify themes
           # ------------------------------------------
 
-          echo "===== Verify Vantage theme ====="
+          echo "===== Verify theme configuration ====="
 
           grep -q '^CONFIG_PACKAGE_luci-theme-vantage=y$' .config || {
-            echo "ERROR: Vantage theme is missing!"
+            echo "ERROR: Vantage theme is missing"
             exit 1
           }
 
           grep -q '^CONFIG_PACKAGE_luci-i18n-vantage-theme-zh-cn=y$' .config || {
-            echo "ERROR: Vantage Chinese translation is missing!"
+            echo "ERROR: Vantage Chinese translation is missing"
             exit 1
           }
 
@@ -357,31 +376,18 @@ jobs:
           )"
 
           if [ -n "$OTHER_THEMES" ]; then
-            echo "ERROR: Other themes are still enabled:"
+            echo "ERROR: Other themes were enabled after defconfig:"
             echo "$OTHER_THEMES"
             exit 1
           fi
 
-          echo "SUCCESS: Only Vantage theme remains."
-
-          # ------------------------------------------
-          # Verify autoreboot
-          # ------------------------------------------
-
-          echo "===== Verify autoreboot after defconfig ====="
-
-          grep -q '^CONFIG_PACKAGE_luci-app-autoreboot=y$' .config || {
-            echo "ERROR: Autoreboot was disabled during defconfig!"
-            exit 1
-          }
-
-          echo "OK: Autoreboot remains enabled."
+          echo "SUCCESS: Only Vantage theme is enabled."
 
           # ------------------------------------------
           # Verify target
           # ------------------------------------------
 
-          echo "===== Target configuration ====="
+          echo "===== Verify target device ====="
 
           grep -E \
             'CONFIG_TARGET_zte=|CONFIG_TARGET_zte_zx279133=|CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005mv3=' \
@@ -391,11 +397,13 @@ jobs:
           grep -q '^CONFIG_TARGET_zte_zx279133=y$' .config
           grep -q '^CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005mv3=y$' .config
 
+          echo "Target device verified."
+
           # ------------------------------------------
-          # Verify custom packages
+          # Verify required packages
           # ------------------------------------------
 
-          echo "===== Verify custom packages ====="
+          echo "===== Verify required packages ====="
 
           for pkg in \
             luci-app-autoreboot \
@@ -422,17 +430,46 @@ jobs:
             if grep -q "^CONFIG_PACKAGE_${pkg}=y$" .config; then
               echo "OK: $pkg"
             else
-              echo "ERROR: $pkg is not enabled"
+              echo "ERROR: Required package is not enabled: $pkg"
               exit 1
             fi
           done
+
+          # ------------------------------------------
+          # Verify firewall
+          # ------------------------------------------
+
+          echo "===== Verify firewall configuration ====="
 
           if grep -q '^CONFIG_PACKAGE_firewall=y$' .config; then
             echo "ERROR: Legacy firewall package is enabled"
             exit 1
           fi
 
-          echo "===== Device configuration verified ====="
+          grep -q '^CONFIG_PACKAGE_firewall4=y$' .config || {
+            echo "ERROR: firewall4 is missing"
+            exit 1
+          }
+
+          # ------------------------------------------
+          # Save final configuration
+          # ------------------------------------------
+
+          echo "===== Final configuration summary ====="
+
+          echo "Target:"
+          grep '^CONFIG_TARGET_' .config
+
+          echo "Enabled themes:"
+          grep -E '^CONFIG_PACKAGE_(luci-theme-|luci-i18n-.*theme).*=' .config || true
+
+          echo "Required packages:"
+          grep -E '^CONFIG_PACKAGE_(luci-app-autoreboot|firewall4|luci-app-ttyd|luci-app-upnp|luci-app-wol|luci-app-zte-iptv|luci-app-flowproxy|iperf3|tcpdump|htop|curl|nano|rsync)=y$' .config
+
+          echo "======================================"
+          echo "F7005MV3 CONFIGURATION VERIFIED"
+          echo "======================================"
+
 
       # 15. 下载编译所需源码包
       - name: Download source packages
