@@ -211,44 +211,6 @@ jobs:
           echo "===== Active feed configuration ====="
           echo "File: $FEEDS_FILE"
           grep -n 'vantage' "$FEEDS_FILE"
-
-
-      # 11. 添加自动重启插件
-      - name: Add autoreboot
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          PKG="zwrt/package/luci-app-autoreboot"
-
-          echo "===== Clone autoreboot source ====="
-
-          git clone --depth=1 \
-            https://github.com/f8q8/luci-app-autoreboot.git \
-            "$PKG"
-
-          echo "===== Verify autoreboot source files ====="
-
-          test -s "$PKG/Makefile"
-
-          grep -q 'PKG_NAME:=luci-app-autoreboot' "$PKG/Makefile"
-          grep -q 'define Package/luci-app-autoreboot/install' "$PKG/Makefile"
-
-          for file in \
-            files/root/etc/config/autoreboot \
-            files/root/etc/init.d/autoreboot \
-            files/root/usr/lib/lua/luci/model/cbi/autoreboot.lua \
-            files/root/usr/lib/lua/luci/controller/autoreboot.lua
-          do
-            test -s "$PKG/$file" || {
-              echo "ERROR: Missing autoreboot file: $file"
-              exit 1
-            }
-
-            echo "OK: $file"
-          done
-
-          echo "Autoreboot source verified."
     
 
       # 12. 更新和安装软件源
@@ -361,22 +323,6 @@ jobs:
             "$PKG/Makefile"
 
           echo "Vantage source verified."
-
-          echo "===== Verify autoreboot source ====="
-
-          PKG="package/luci-app-autoreboot"
-
-          test -s "$PKG/Makefile"
-
-          grep -q 'PKG_NAME:=luci-app-autoreboot' "$PKG/Makefile"
-
-          grep -q 'define Package/luci-app-autoreboot/install' \
-            "$PKG/Makefile"
-
-          echo "Autoreboot source verified."
-
-
-      
 
 
       # 14. 配置 F7005MV3
@@ -514,14 +460,13 @@ jobs:
           echo "SUCCESS: F7005MV3 target verified."
 
           # ------------------------------------------
-          # 4. 检查 Vantage 和自动重启
+          # 4. 检查 Vantage 
           # ------------------------------------------
-          echo "===== 4. Verify Vantage and Autoreboot ====="
+          echo "===== 4. Verify Vantage  ====="
 
           for pkg in \
             luci-theme-vantage \
             luci-i18n-vantage-theme-zh-cn \
-            luci-app-autoreboot
           do
             if ! grep -Fqx "CONFIG_PACKAGE_${pkg}=y" .config; then
               echo "ERROR: Package missing or disabled: ${pkg}"
@@ -666,7 +611,6 @@ jobs:
             luci-theme-vantage \
             luci-i18n-vantage-theme-zh-cn \
             luci-i18n-base-zh-cn \
-            luci-app-autoreboot \
             firewall4 \
             luci-app-ttyd \
             luci-i18n-ttyd-zh-cn \
@@ -721,7 +665,7 @@ jobs:
 
           echo "===== Final custom package selection ====="
           grep -E \
-            '^CONFIG_PACKAGE_(luci-app-autoreboot|luci-theme-vantage|luci-i18n-vantage-theme-zh-cn|firewall4)' \
+            '^CONFIG_PACKAGE_(luci-theme-vantage|luci-i18n-vantage-theme-zh-cn|firewall4)' \
             .config || true
 
           echo "======================================"
@@ -811,29 +755,6 @@ jobs:
           echo "SUCCESS: Target toolchain is ready."
 
           # ------------------------------------------
-          # Build autoreboot separately
-          # ------------------------------------------
-
-          echo "===== Build autoreboot package ====="
-
-          make package/luci-app-autoreboot/compile V=s
-
-          echo "===== Verify autoreboot APK ====="
-
-          mapfile -t APK_FILES < <(
-            find bin/packages -type f \
-              -name 'luci-app-autoreboot*.apk' \
-              -print
-          )
-
-          if [ "${#APK_FILES[@]}" -eq 0 ]; then
-            echo "ERROR: Autoreboot APK was not generated."
-            exit 1
-          fi
-
-          printf '%s\n' "${APK_FILES[@]}"
-
-          # ------------------------------------------
           # Build complete firmware
           # ------------------------------------------
 
@@ -851,70 +772,6 @@ jobs:
 
           ccache -s
 
-
-      # 17. 验证自动重启是否真正进入固件
-      - name: Verify autoreboot in firmware
-        working-directory: zwrt
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          echo "===== Verify package configuration ====="
-
-          grep -q '^CONFIG_PACKAGE_luci-app-autoreboot=y$' .config || {
-            echo "ERROR: Autoreboot is not enabled."
-            exit 1
-          }
-
-          echo "===== Verify generated APK ====="
-
-          mapfile -t APK_FILES < <(
-            find bin/packages -type f \
-              -name 'luci-app-autoreboot*.apk' \
-              -print
-          )
-
-          if [ "${#APK_FILES[@]}" -eq 0 ]; then
-            echo "ERROR: Autoreboot APK missing."
-            exit 1
-          fi
-
-          printf '%s\n' "${APK_FILES[@]}"
-
-          echo "===== Verify final firmware manifest ====="
-
-          TARGET_DIR="bin/targets/zte/zx279133"
-
-          mapfile -t MANIFESTS < <(
-            find "$TARGET_DIR" -maxdepth 1 -type f \
-              -name '*.manifest' \
-              -print
-          )
-
-          if [ "${#MANIFESTS[@]}" -eq 0 ]; then
-            echo "ERROR: Firmware manifest not found."
-            exit 1
-          fi
-
-          FOUND=false
-
-          for MANIFEST in "${MANIFESTS[@]}"; do
-            echo "Checking: $MANIFEST"
-
-            if grep -Eq '^luci-app-autoreboot[[:space:]]' "$MANIFEST"; then
-              FOUND=true
-              echo "OK: Autoreboot included in firmware."
-              grep -E '^luci-app-autoreboot[[:space:]]' "$MANIFEST"
-              break
-            fi
-          done
-
-          if [ "$FOUND" != true ]; then
-            echo "ERROR: Autoreboot APK exists but is not included in firmware."
-            exit 1
-          fi
-
-          echo "SUCCESS: Autoreboot verified in final firmware."
 
 
       # 18. 显示缓存统计
@@ -1033,9 +890,7 @@ jobs:
           echo "===== Custom package artifacts ====="
 
           if [ -d zwrt/bin/packages ]; then
-            find zwrt/bin/packages -type f \
-              -name 'luci-app-autoreboot*.apk' \
-              -exec cp -t "$DIAG_DIR/" {} + 2>/dev/null || true
+            
           fi
 
           # ------------------------------------------
