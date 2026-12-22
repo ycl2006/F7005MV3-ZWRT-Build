@@ -187,6 +187,7 @@ jobs:
             zwrt-f7005-dl-${{ runner.os }}-
 
 
+
       # 10. 添加 Vantage 官方软件源
       - name: Add Vantage feed
         working-directory: zwrt
@@ -194,20 +195,23 @@ jobs:
         run: |
           set -euo pipefail
 
-          # OpenWrt 使用 feeds.conf；不存在时从默认配置创建
-          if [ ! -f feeds.conf ]; then
-            cp feeds.conf.default feeds.conf
+          FEED='src-git vantage https://github.com/anothaDev/luci-theme-vantage.git'
+
+          # scripts/feeds 优先读取 feeds.conf
+          if [ -f feeds.conf ]; then
+            FEEDS_FILE="feeds.conf"
+          else
+            FEEDS_FILE="feeds.conf.default"
           fi
 
-          # 防止重复添加
-          if ! grep -qF 'src-git vantage https://github.com/anothaDev/luci-theme-vantage.git' feeds.conf; then
-            echo 'src-git vantage https://github.com/anothaDev/luci-theme-vantage.git' >> feeds.conf
+          if ! grep -Fqx "$FEED" "$FEEDS_FILE"; then
+            echo "$FEED" >> "$FEEDS_FILE"
           fi
 
-          echo "===== Vantage feed configuration ====="
-          grep -n 'vantage' feeds.conf
+          echo "===== Active feed configuration ====="
+          echo "File: $FEEDS_FILE"
+          grep -n 'vantage' "$FEEDS_FILE"
 
-     
 
       # 11. 添加自动重启插件
       - name: Add autoreboot
@@ -246,6 +250,7 @@ jobs:
 
           echo "Autoreboot source verified."
     
+
       # 12. 更新和安装软件源
       - name: Update and install feeds
         working-directory: zwrt
@@ -256,25 +261,16 @@ jobs:
           echo "===== Update all feeds ====="
           ./scripts/feeds update -a
 
-          echo "===== Verify Vantage feed index ====="
-          ./scripts/feeds list -r vantage | tee /tmp/vantage-feed-list.txt
-
-          if ! grep -Eq '^luci-theme-vantage[[:space:]]' /tmp/vantage-feed-list.txt; then
-            echo "ERROR: Vantage theme missing from feed index."
-            exit 1
-          fi
-
-          echo "===== Install Vantage from selected feed ====="
-          ./scripts/feeds install -p vantage luci-theme-vantage
-
-          echo "===== Install remaining feeds ====="
+          echo "===== Install all feeds ====="
           ./scripts/feeds install -a
 
           echo "===== Verify Vantage installation ====="
           test -s feeds/vantage/luci-theme-vantage/Makefile
           test -s package/feeds/vantage/luci-theme-vantage/Makefile
+          test -s package/feeds/vantage/luci-theme-vantage/po/zh_Hans/vantage-theme.po
 
-          echo "SUCCESS: Vantage feed installed."
+          echo "Vantage feed installation successful."
+
           
       # 13. 检查自定义软件包源码
       - name: Verify custom packages
@@ -311,6 +307,7 @@ jobs:
 
       
 
+
       # 14. 配置 F7005MV3
       - name: Configure F7005MV3
         working-directory: zwrt
@@ -328,254 +325,22 @@ jobs:
           test -s ../configs/f7005mv3.config
 
           # ------------------------------------------
-          # 1. 从上游设备定义生成基础配置
+          # 1. 加载已经验证成功的完整配置
           # ------------------------------------------
-          echo "===== 1. Generate upstream device configuration ====="
+          echo "===== 1. Load F7005MV3 configuration ====="
 
-          cat > .config <<'EOF'
-          CONFIG_TARGET_zte=y
-          CONFIG_TARGET_zte_zx279133=y
-          CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005mv3=y
-          EOF
+          cp ../configs/f7005mv3.config .config
 
-          # 启用 Vantage 主题及简体中文翻译
-          cat >> .config <<'EOF'
-          CONFIG_PACKAGE_luci-theme-vantage=y
-          CONFIG_PACKAGE_luci-i18n-vantage-theme-zh-cn=y
-          EOF
-
-          echo "===== Generate initial configuration ====="
-          make defconfig
-
-          test -s .config
-          test -s tmp/.config-package.in
-
-          cp .config .config.upstream
-
-          echo "===== Upstream device configuration generated ====="
-          grep -E '^CONFIG_TARGET_' .config
-
-          # ------------------------------------------
-          # 1.1 验证 Vantage 主题及翻译包
-          # ------------------------------------------
-          echo "===== 1.1 Verify Vantage packages ====="
-
-          for pkg in \
-            luci-theme-vantage \
-            luci-i18n-vantage-theme-zh-cn
-          do
-            if ! grep -Fqx "config PACKAGE_${pkg}" tmp/.config-package.in; then
-              echo "ERROR: Package is not registered: ${pkg}"
-              exit 1
-            fi
-
-            if ! grep -Fxq "CONFIG_PACKAGE_${pkg}=y" .config; then
-              echo "ERROR: Package is not enabled: ${pkg}"
-              exit 1
-            fi
-
-            echo "OK: ${pkg}"
-          done
-
-          echo "SUCCESS: Vantage packages registered and enabled."
-
-          # ------------------------------------------
-          # 2. 检查个人配置涉及的软件包是否存在
-          # ------------------------------------------
-          echo "===== 2. Verify package registration ====="
-
-          for pkg in \
-            luci-theme-vantage \
-            luci-i18n-vantage-theme-zh-cn \
-            luci-i18n-base-zh-cn \
-            luci-app-autoreboot \
-            luci-app-ttyd \
-            luci-i18n-ttyd-zh-cn \
-            luci-app-upnp \
-            luci-i18n-upnp-zh-cn \
-            luci-app-wol \
-            luci-i18n-wol-zh-cn \
-            luci-app-zte-iptv \
-            luci-i18n-zte-iptv-zh-cn \
-            luci-app-flowproxy \
-            luci-i18n-flowproxy-zh-cn \
-            firewall4 \
-            iperf3 \
-            tcpdump \
-            htop \
-            curl \
-            nano \
-            rsync
-          do
-            if ! grep -Fqx "config PACKAGE_${pkg}" tmp/.config-package.in; then
-              echo "ERROR: Package is not registered: ${pkg}"
-              exit 1
-            fi
-
-            echo "OK: ${pkg}"
-          done
-
-          # ------------------------------------------
-          # 3. 生成非 Vantage 主题的禁用配置
-          # ------------------------------------------
-          echo "===== 3. Generate theme cleanup configuration ====="
-
-          python3 - <<'PY'
-          import re
-          import sys
-          from pathlib import Path
-
-          kconfig_file = Path("tmp/.config-package.in")
-          disable_file = Path("tmp/theme-disable.config")
-
-          if not kconfig_file.is_file():
-              sys.exit("ERROR: Kconfig package registry is missing")
-
-          kconfig = kconfig_file.read_text(errors="ignore")
-
-          packages = set(
-              re.findall(
-                  r"^config PACKAGE_([A-Za-z0-9_+.-]+)$",
-                  kconfig,
-                  re.M
-              )
-          )
-
-          # 找出所有已注册的 LuCI 主题
-          themes = {
-              pkg for pkg in packages
-              if pkg.startswith("luci-theme-")
-          }
-
-          # 找出采用 -theme- 命名方式的主题翻译包
-          theme_translations = {
-              pkg for pkg in packages
-              if pkg.startswith("luci-i18n-")
-              and "-theme-" in pkg
-          }
-
-          keep = {
-              "luci-theme-vantage",
-              "luci-i18n-vantage-theme-zh-cn",
-          }
-
-          missing = keep - packages
-
-          if missing:
-              sys.exit(
-                  "ERROR: Required Vantage packages are not registered:\n"
-                  + "\n".join(sorted(missing))
-              )
-
-          # 只禁用其他主题及其可识别的主题翻译包
-          disable = (
-              (themes | theme_translations) & packages
-          ) - keep
-
-          lines = [
-              f"# CONFIG_PACKAGE_{pkg} is not set"
-              for pkg in sorted(disable)
-          ]
-
-          disable_file.write_text(
-              "\n".join(lines) + ("\n" if lines else "")
-          )
-
-          print("===== Registered LuCI themes =====")
-          for pkg in sorted(themes):
-              print(f"  {pkg}")
-
-          print("===== Registered theme translations =====")
-          for pkg in sorted(theme_translations):
-              print(f"  {pkg}")
-
-          print("===== Packages scheduled for disabling =====")
-          for pkg in sorted(disable):
-              print(f"  {pkg}")
-
-          print(f"Total themes: {len(themes)}")
-          print(f"Total theme translations: {len(theme_translations)}")
-          print(f"Total disabled packages: {len(disable)}")
-
-          print("SUCCESS: Theme cleanup configuration generated.")
-          PY
-
-          echo "===== Themes scheduled for disabling ====="
-          cat tmp/theme-disable.config
-
-          # ------------------------------------------
-          # 4. 合并上游配置、主题清理和个人配置
-          # ------------------------------------------
-          echo "===== 4. Merge configuration fragments ====="
-
-          python3 - <<'PY'
-          from pathlib import Path
-
-          base = Path(".config")
-
-          fragments = [
-              Path("tmp/theme-disable.config"),
-              Path("../configs/f7005mv3.config"),
-          ]
-
-          def get_symbol(line):
-              line = line.rstrip("\n")
-
-              if line.startswith("# CONFIG_") and line.endswith(" is not set"):
-                  return line[2:].split(" is not set", 1)[0]
-
-              if line.startswith("CONFIG_") and "=" in line:
-                  return line.split("=", 1)[0]
-
-              return None
-
-          lines = base.read_text().splitlines()
-
-          for fragment in fragments:
-              if not fragment.is_file():
-                  raise SystemExit(
-                      f"ERROR: Missing configuration fragment: {fragment}"
-                  )
-
-              updates = {}
-
-              for line in fragment.read_text().splitlines():
-                  symbol = get_symbol(line)
-
-                  if symbol:
-                      updates[symbol] = line
-
-              overridden = set(updates)
-
-              lines = [
-                  line for line in lines
-                  if get_symbol(line) not in overridden
-              ]
-
-              lines.extend(updates.values())
-
-              print(f"Merged: {fragment}")
-              print(f"Configuration entries: {len(updates)}")
-
-          base.write_text("\n".join(lines) + "\n")
-
-          print("SUCCESS: Configuration fragments merged.")
-          PY
-
-          # ------------------------------------------
-          # 5. 让 Kconfig 解析最终配置
-          # ------------------------------------------
-          echo "===== 5. Synchronize final configuration ====="
-
+          echo "===== 2. Generate configuration ====="
           make defconfig
 
           test -s .config
           test -s tmp/.config-package.in
 
           # ------------------------------------------
-          # 6. 验证设备型号
+          # 3. 验证设备型号
           # ------------------------------------------
-          echo "===== 6. Verify target device ====="
+          echo "===== 3. Verify target device ====="
 
           grep -Fqx 'CONFIG_TARGET_zte=y' .config
           grep -Fqx 'CONFIG_TARGET_zte_zx279133=y' .config
@@ -584,9 +349,27 @@ jobs:
           echo "SUCCESS: F7005MV3 target verified."
 
           # ------------------------------------------
-          # 7. 验证主题及主题清理结果
+          # 4. 检查 Vantage 和自动重启
           # ------------------------------------------
-          echo "===== 7. Verify LuCI themes ====="
+          echo "===== 4. Verify Vantage and Autoreboot ====="
+
+          for pkg in \
+            luci-theme-vantage \
+            luci-i18n-vantage-theme-zh-cn \
+            luci-app-autoreboot
+          do
+            if ! grep -Fqx "CONFIG_PACKAGE_${pkg}=y" .config; then
+              echo "ERROR: Package missing or disabled: ${pkg}"
+              exit 1
+            fi
+
+            echo "OK: ${pkg}"
+          done
+
+          # ------------------------------------------
+          # 5. 清理其他 LuCI 主题
+          # ------------------------------------------
+          echo "===== 5. Disable other LuCI themes ====="
 
           python3 - <<'PY'
           import re
@@ -594,58 +377,118 @@ jobs:
           from pathlib import Path
 
           config_file = Path(".config")
-          disable_file = Path("tmp/theme-disable.config")
 
           if not config_file.is_file():
-              sys.exit("ERROR: .config does not exist")
-
-          if not disable_file.is_file():
-              sys.exit("ERROR: theme-disable.config does not exist")
-
-          config = config_file.read_text(errors="ignore")
-          disable_config = disable_file.read_text(errors="ignore")
-
-          enabled = set(
-              re.findall(
-                  r"^CONFIG_PACKAGE_([A-Za-z0-9_+.-]+)=y$",
-                  config,
-                  re.M
-              )
-          )
-
-          disabled = set(
-              re.findall(
-                  r"^# CONFIG_PACKAGE_([A-Za-z0-9_+.-]+) is not set$",
-                  disable_config,
-                  re.M
-              )
-          )
+              sys.exit("ERROR: .config not found")
 
           keep = {
               "luci-theme-vantage",
               "luci-i18n-vantage-theme-zh-cn",
           }
 
+          # 匹配 LuCI 主题及名称中带 theme 的主题翻译包
+          theme_pattern = re.compile(
+              r"^CONFIG_PACKAGE_"
+              r"(luci-theme-[A-Za-z0-9_+.-]+"
+              r"|luci-i18n-[A-Za-z0-9_+.-]*theme[A-Za-z0-9_+.-]*)"
+              r"=(?:y|m)$"
+          )
+
+          lines = config_file.read_text().splitlines()
+          result = []
+          disabled = set()
+
+          for line in lines:
+              match = theme_pattern.match(line)
+
+              if match:
+                  pkg = match.group(1)
+
+                  if pkg not in keep:
+                      disabled.add(pkg)
+                      result.append(
+                          f"# CONFIG_PACKAGE_{pkg} is not set"
+                      )
+                      continue
+
+              result.append(line)
+
+          config_file.write_text(
+              "\n".join(result) + "\n"
+          )
+
+          print("===== Retained themes =====")
+          for pkg in sorted(keep):
+              print(f"  {pkg}")
+
+          print("===== Disabled old themes =====")
+          for pkg in sorted(disabled):
+              print(f"  {pkg}")
+
+          print(f"Total disabled packages: {len(disabled)}")
+          PY
+
+          # ------------------------------------------
+          # 6. 重新同步最终配置
+          # ------------------------------------------
+          echo "===== 6. Synchronize final configuration ====="
+
+          make defconfig
+
+          test -s .config
+
+          # ------------------------------------------
+          # 7. 最终验证主题清理结果
+          # ------------------------------------------
+          echo "===== 7. Verify final LuCI themes ====="
+
+          python3 - <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          config = Path(".config").read_text()
+
+          keep = {
+              "luci-theme-vantage",
+              "luci-i18n-vantage-theme-zh-cn",
+          }
+
+          enabled = set(
+              re.findall(
+                  r"^CONFIG_PACKAGE_([A-Za-z0-9_+.-]+)=[ym]$",
+                  config,
+                  re.M
+              )
+          )
+
+          active_themes = {
+              pkg for pkg in enabled
+              if pkg.startswith("luci-theme-")
+              or (
+                  pkg.startswith("luci-i18n-")
+                  and "theme" in pkg
+              )
+          }
+
+          unexpected = active_themes - keep
           missing = keep - enabled
 
           if missing:
               sys.exit(
-                  "ERROR: Vantage packages are missing or disabled:\n"
+                  "ERROR: Required Vantage package missing:\n"
                   + "\n".join(sorted(missing))
               )
 
-          unexpected = disabled & enabled
-
           if unexpected:
               sys.exit(
-                  "ERROR: Other themes remain enabled:\n"
+                  "ERROR: Old LuCI themes remain enabled:\n"
                   + "\n".join(sorted(unexpected))
               )
 
           print("Vantage theme: ENABLED")
           print("Vantage Chinese translation: ENABLED")
-          print(f"Disabled package entries checked: {len(disabled)}")
-
+          print("Other registered LuCI themes: DISABLED")
           print("SUCCESS: Theme configuration verified.")
           PY
 
@@ -659,6 +502,8 @@ jobs:
             luci-i18n-vantage-theme-zh-cn \
             luci-i18n-base-zh-cn \
             luci-app-autoreboot \
+            luci-app-fwupdate \
+            luci-i18n-fwupdate-zh-cn \
             firewall4 \
             luci-app-ttyd \
             luci-i18n-ttyd-zh-cn \
@@ -697,16 +542,23 @@ jobs:
             exit 1
           fi
 
-          echo "SUCCESS: firewall4 enabled, legacy firewall disabled."
+          echo "SUCCESS: firewall4 enabled."
 
           # ------------------------------------------
-          # 10. 保存最终配置和摘要
+          # 10. 保存最终配置
           # ------------------------------------------
-          echo "===== 10. Final configuration summary ====="
+          echo "===== 10. Save final configuration ====="
 
           cp .config .config.final
 
-          grep -E '^CONFIG_TARGET_|^CONFIG_PACKAGE_(luci-theme-|luci-i18n-.*theme|luci-app-autoreboot|luci-app-ttyd|luci-app-upnp|luci-app-wol|luci-app-zte-iptv|luci-app-flowproxy|firewall4|iperf3|tcpdump|htop|curl|nano|rsync)' \
+          echo "===== Final theme selection ====="
+          grep -E \
+            '^CONFIG_PACKAGE_(luci-theme-|luci-i18n-.*theme)' \
+            .config || true
+
+          echo "===== Final custom package selection ====="
+          grep -E \
+            '^CONFIG_PACKAGE_(luci-app-autoreboot|luci-theme-vantage|luci-i18n-vantage-theme-zh-cn|firewall4)' \
             .config || true
 
           echo "======================================"
