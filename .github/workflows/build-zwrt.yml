@@ -643,26 +643,185 @@ jobs:
           ccache -s || true
 
       
+     
       # 19. 收集诊断资料
       - name: Collect build information
         if: always()
         shell: bash
         run: |
-          mkdir -p diagnostics
+          set -euo pipefail
 
-          cp zwrt-commit.txt diagnostics/ 2>/dev/null || true
-          cp zwrt/.config diagnostics/ 2>/dev/null || true
-          cp zwrt/tmp/.config-package.in diagnostics/ 2>/dev/null || true
+          DIAG_DIR="$GITHUB_WORKSPACE/diagnostics"
+          mkdir -p "$DIAG_DIR"
 
-          cp build.log diagnostics/ 2>/dev/null || true
-          cp build-firmware-full.log diagnostics/ 2>/dev/null || true
+          echo "======================================"
+          echo "COLLECT BUILD DIAGNOSTICS"
+          echo "======================================"
 
-          df -h > diagnostics/disk-space.txt
+          # ------------------------------------------
+          # 1. Build identity
+          # ------------------------------------------
 
-          ccache -s > diagnostics/ccache.txt 2>&1 || true
+          echo "===== Build identity ====="
 
-          echo "===== Diagnostic files ====="
-          ls -lh diagnostics/
+          {
+            echo "Repository: $GITHUB_REPOSITORY"
+            echo "Run ID: $GITHUB_RUN_ID"
+            echo "Run Number: $GITHUB_RUN_NUMBER"
+            echo "Event: $GITHUB_EVENT_NAME"
+            echo "Branch: $GITHUB_REF_NAME"
+            echo "Runner: $RUNNER_OS"
+            echo "Date UTC: $(date -u '+%Y-%m-%d %H:%M:%S')"
+            echo "Workflow commit: $(git rev-parse HEAD 2>/dev/null || echo unknown)"
+            echo "Upstream commit: $(cat zwrt-commit.txt 2>/dev/null || echo unavailable)"
+          } > "$DIAG_DIR/build-info.txt"
+
+          # ------------------------------------------
+          # 2. Configuration files
+          # ------------------------------------------
+
+          echo "===== Configuration files ====="
+
+          cp zwrt-commit.txt "$DIAG_DIR/" 2>/dev/null || true
+
+          cp configs/f7005mv3.config "$DIAG_DIR/" 2>/dev/null || true
+
+          cp zwrt/.config "$DIAG_DIR/" 2>/dev/null || true
+          cp zwrt/.config.old "$DIAG_DIR/" 2>/dev/null || true
+
+          cp zwrt/tmp/.config-package.in "$DIAG_DIR/" 2>/dev/null || true
+          cp zwrt/tmp/.config-target.in "$DIAG_DIR/" 2>/dev/null || true
+
+          # ------------------------------------------
+          # 3. Feed information
+          # ------------------------------------------
+
+          echo "===== Feed information ====="
+
+          cp zwrt/feeds.conf "$DIAG_DIR/" 2>/dev/null || true
+          cp zwrt/feeds.conf.default "$DIAG_DIR/" 2>/dev/null || true
+
+          if [ -d zwrt/feeds ]; then
+            {
+              echo "===== Feed directories ====="
+              ls -la zwrt/feeds/
+
+              echo
+              echo "===== Feed git revisions ====="
+
+              find zwrt/feeds -mindepth 2 -maxdepth 2 \
+                -type d -name .git -print 2>/dev/null |
+              while IFS= read -r gitdir; do
+                repo="${gitdir%/.git}"
+                echo "[$repo]"
+                git -C "$repo" rev-parse HEAD 2>/dev/null || true
+                git -C "$repo" remote -v 2>/dev/null || true
+              done
+            } > "$DIAG_DIR/feeds-info.txt"
+          fi
+
+          # ------------------------------------------
+          # 4. Complete logs
+          # ------------------------------------------
+
+          echo "===== Build logs ====="
+
+          cp configure-f7005mv3.log "$DIAG_DIR/" 2>/dev/null || true
+          cp download-sources.log "$DIAG_DIR/" 2>/dev/null || true
+          cp download.log "$DIAG_DIR/" 2>/dev/null || true
+          cp build.log "$DIAG_DIR/" 2>/dev/null || true
+          cp build-firmware-full.log "$DIAG_DIR/" 2>/dev/null || true
+
+          # ------------------------------------------
+          # 5. Important build configuration logs
+          # ------------------------------------------
+
+          echo "===== Package configuration logs ====="
+
+          if [ -d zwrt/logs ]; then
+            find zwrt/logs -maxdepth 2 -type f \
+              -exec cp --parents {} "$DIAG_DIR/" \; 2>/dev/null || true
+          fi
+
+          # ------------------------------------------
+          # 6. Custom package APK
+          # ------------------------------------------
+
+          echo "===== Custom package artifacts ====="
+
+          if [ -d zwrt/bin/packages ]; then
+            find zwrt/bin/packages -type f \
+              -name 'luci-app-autoreboot*.apk' \
+              -exec cp -t "$DIAG_DIR/" {} + 2>/dev/null || true
+          fi
+
+          # ------------------------------------------
+          # 7. Build environment
+          # ------------------------------------------
+
+          echo "===== Environment information ====="
+
+          df -h > "$DIAG_DIR/disk-space.txt" 2>&1 || true
+          free -h > "$DIAG_DIR/memory.txt" 2>&1 || true
+          nproc > "$DIAG_DIR/cpu-cores.txt" 2>&1 || true
+
+          ccache -s > "$DIAG_DIR/ccache.txt" 2>&1 || true
+
+          {
+            echo "===== Kernel ====="
+            uname -a
+
+            echo
+            echo "===== OS ====="
+            cat /etc/os-release 2>/dev/null || true
+
+            echo
+            echo "===== Disk usage ====="
+            du -sh zwrt 2>/dev/null || true
+          } > "$DIAG_DIR/runner-info.txt"
+
+          # ------------------------------------------
+          # 8. Error summary
+          # ------------------------------------------
+
+          echo "===== Extract errors and warnings ====="
+
+          {
+            for logfile in \
+              configure-f7005mv3.log \
+              download-sources.log \
+              download.log \
+              build.log \
+              build-firmware-full.log
+            do
+              [ -f "$logfile" ] || continue
+
+              echo
+              echo "======================================"
+              echo "FILE: $logfile"
+              echo "======================================"
+
+              grep -Ein \
+                '(^|[[:space:]])(ERROR|FATAL ERROR|FAILED):|Error [0-9]+|error:|fatal:|No such file or directory|undefined reference|recursive dependency detected|WARNING:' \
+                "$logfile" | tail -n 300 || true
+            done
+          } > "$DIAG_DIR/error-summary.txt"
+
+          # ------------------------------------------
+          # 9. Inventory
+          # ------------------------------------------
+
+          echo "===== Diagnostic inventory ====="
+
+          find "$DIAG_DIR" -type f -printf '%P\t%s bytes\n' \
+            | sort > "$DIAG_DIR/file-inventory.txt"
+
+          echo "======================================"
+          echo "DIAGNOSTICS COLLECTION COMPLETE"
+          echo "======================================"
+
+          ls -lh "$DIAG_DIR/"
+
 
 
       # 20. 检查并收集指定固件
@@ -853,7 +1012,7 @@ jobs:
           echo "Asset: $ASSET_NAME"
           echo "Digest: $DIGEST"
 
-      # 23. 上传诊断资料
+            # 23. 上传诊断资料
       - name: Upload diagnostic artifacts
         if: always()
         uses: actions/upload-artifact@v6
