@@ -1,3 +1,4 @@
+
 name: F7005MV3 ZWRT Build
 
 'on':
@@ -15,7 +16,6 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-
   # ==========================================
   # 1. 检查上游更新
   # ==========================================
@@ -39,6 +39,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+
           UPSTREAM_COMMIT="$(git ls-remote \
             https://github.com/fxfall/ZWRT.git \
             refs/heads/next | awk '{print $1}')"
@@ -165,6 +166,7 @@ jobs:
 
           echo "===== Custom files ====="
           find files -type f
+
           test -f files/etc/apk/keys/public-key.pem
           test -f files/etc/apk/repositories.d/zwrt-builder.list
           test -f files/etc/uci-defaults/99-f7005mv3-defaults
@@ -243,6 +245,7 @@ jobs:
           grep -q '^CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005mv3=y$' .config
 
           echo "===== Verify custom packages ====="
+
           for pkg in \
             luci-theme-vantage \
             luci-i18n-vantage-theme-zh-cn \
@@ -292,6 +295,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+
           export CCACHE_DIR="$GITHUB_WORKSPACE/.ccache"
           ccache -M 5G
 
@@ -308,6 +312,7 @@ jobs:
         if: always()
         run: |
           mkdir -p diagnostics
+
           cp zwrt-commit.txt diagnostics/ 2>/dev/null || true
           cp zwrt/.config diagnostics/ 2>/dev/null || true
           cp build.log diagnostics/ 2>/dev/null || true
@@ -350,6 +355,7 @@ jobs:
           echo "$VERSION"
 
           echo "===== Verify firmware files ====="
+
           test -f "$SOURCE/$SOURCE_SYSUPGRADE"
           test -f "$SOURCE/$SOURCE_INITRAMFS"
 
@@ -367,10 +373,10 @@ jobs:
           echo "===== SHA256SUMS ====="
           cat sha256sums
 
-      # 20. 上传固件 Artifact
+      # 20. 上传固件 Artifact（Node.js 24）
       - name: Upload firmware artifacts
         if: success()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: F7005MV3-ZWRT-${{ github.run_number }}
           path: firmware/
@@ -417,6 +423,7 @@ jobs:
           echo "$VERSION"
 
           echo "===== Verify release files ====="
+
           for file in "${FILES[@]}"; do
             test -f "$file"
             ls -lh "$file"
@@ -434,10 +441,10 @@ jobs:
 
           echo "Release published successfully."
 
-      # 22. 上传诊断资料
+      # 22. 上传诊断资料（Node.js 24）
       - name: Upload diagnostic artifacts
         if: always()
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: F7005MV3-Diagnostics-${{ github.run_number }}
           path: diagnostics/
@@ -582,5 +589,6 @@ jobs:
           echo "======================================"
           echo "5. Cleanup completed"
           echo "======================================"
+
           echo "Retained firmware builds: $KEEP_COUNT"
           echo "Retained GitHub releases: $RELEASE_COUNT"
