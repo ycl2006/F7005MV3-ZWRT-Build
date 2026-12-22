@@ -410,14 +410,24 @@ jobs:
 
           make -j"$(nproc)" V=s 2>&1 | tee ../build.log
 
-      # 17. 检查自动重启是否进入固件
-      - name: Verify autoreboot package build
+
+      # 17. 验证自动重启是否真正进入固件
+      - name: Verify autoreboot in firmware
         working-directory: zwrt
         shell: bash
         run: |
           set -euo pipefail
 
-          echo "===== Find autoreboot APK package ====="
+          echo "===== 1. Verify package configuration ====="
+
+          grep -q '^CONFIG_PACKAGE_luci-app-autoreboot=y$' .config || {
+            echo "ERROR: autoreboot is not enabled in .config"
+            exit 1
+          }
+
+          echo "OK: autoreboot enabled"
+
+          echo "===== 2. Verify generated APK ====="
 
           mapfile -t APK_FILES < <(
             find bin/packages -type f \
@@ -426,58 +436,45 @@ jobs:
           )
 
           if [ "${#APK_FILES[@]}" -eq 0 ]; then
-            echo "ERROR: Autoreboot APK package was not generated."
+            echo "ERROR: autoreboot APK was not generated"
             exit 1
           fi
 
           printf '%s\n' "${APK_FILES[@]}"
 
-          echo "===== Find installed autoreboot files ====="
+          echo "===== 3. Verify final firmware manifest ====="
 
-          ROOT_DIRS=()
-          while IFS= read -r ROOT_DIR; do
-            ROOT_DIRS+=("$ROOT_DIR")
-          done < <(
-            find build_dir -type d -name 'root-*' -print 2>/dev/null
+          mapfile -t MANIFESTS < <(
+            find bin/targets/zte/zx279133 \
+              -maxdepth 1 -type f \
+              -name '*.manifest' \
+              -print
           )
 
-          if [ "${#ROOT_DIRS[@]}" -eq 0 ]; then
-            echo "ERROR: Cannot find target root filesystem."
+          if [ "${#MANIFESTS[@]}" -eq 0 ]; then
+            echo "ERROR: Firmware manifest not found"
             exit 1
           fi
 
-          INIT_FOUND=false
-          CONFIG_FOUND=false
-          CBI_FOUND=false
-          CONTROLLER_FOUND=false
+          FOUND=false
 
-          for ROOT_DIR in "${ROOT_DIRS[@]}"; do
-            [ -d "$ROOT_DIR" ] || continue
+          for MANIFEST in "${MANIFESTS[@]}"; do
+            echo "Checking: $MANIFEST"
 
-            [ -s "$ROOT_DIR/etc/init.d/autoreboot" ] && INIT_FOUND=true
-            [ -s "$ROOT_DIR/etc/config/autoreboot" ] && CONFIG_FOUND=true
-            [ -s "$ROOT_DIR/usr/lib/lua/luci/model/cbi/autoreboot.lua" ] && CBI_FOUND=true
-            [ -s "$ROOT_DIR/usr/lib/lua/luci/controller/autoreboot.lua" ] && CONTROLLER_FOUND=true
+            if grep -Eq '^luci-app-autoreboot[[:space:]]' "$MANIFEST"; then
+              FOUND=true
+              echo "OK: autoreboot is included in firmware"
+              grep -E '^luci-app-autoreboot[[:space:]]' "$MANIFEST"
+              break
+            fi
           done
 
-          for result in \
-            "Init script:$INIT_FOUND" \
-            "Config file:$CONFIG_FOUND" \
-            "LuCI CBI:$CBI_FOUND" \
-            "LuCI controller:$CONTROLLER_FOUND"
-          do
-            echo "$result"
-          done
-
-          if [ "$INIT_FOUND" != true ] || \
-             [ "$CONFIG_FOUND" != true ] || \
-             [ "$CBI_FOUND" != true ] || \
-             [ "$CONTROLLER_FOUND" != true ]; then
-            echo "ERROR: Autoreboot files are incomplete in target root filesystem."
+          if [ "$FOUND" != true ]; then
+            echo "ERROR: autoreboot APK exists but is not included in firmware"
             exit 1
           fi
 
-          echo "Autoreboot package and installed files verified."
+          echo "SUCCESS: autoreboot verified in final firmware."
 
       # 18. 显示缓存统计
       - name: Show ccache statistics
