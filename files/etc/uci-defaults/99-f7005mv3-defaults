@@ -1,0 +1,12 @@
+#!/bin/sh
+
+# 设置 LuCI 默认主题
+uci set luci.main.mediaurlbase='/luci-static/vantage'
+
+# 设置 F7005MV3 默认管理地址
+uci set network.lan.ipaddr='192.168.0.1'
+
+uci commit luci
+uci commit network
+
+exit 0
