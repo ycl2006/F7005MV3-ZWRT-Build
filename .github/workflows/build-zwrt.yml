@@ -301,6 +301,11 @@ jobs:
             "luci-i18n-vantage-theme-zh-cn"
           )
 
+          THEME_SYMBOLS="$(
+            grep -E '^CONFIG_PACKAGE_(luci-theme-[^=]+|luci-i18n-[^=]*theme[^=]*)=y$' .config \
+              || true
+          )"
+
           while IFS= read -r symbol; do
             [ -n "$symbol" ] || continue
 
@@ -318,17 +323,15 @@ jobs:
               echo "KEEP: $pkg"
             else
               echo "DISABLE: $pkg"
-              ./scripts/config --disable "PACKAGE_$pkg"
+              sed -i "/^CONFIG_PACKAGE_${pkg}=y$/d" .config
+              echo "# CONFIG_PACKAGE_${pkg} is not set" >> .config
             fi
-          done < <(
-            grep -E '^CONFIG_PACKAGE_(luci-theme-[^=]+|luci-i18n-[^=]*theme[^=]*)=y$' .config \
-              | cut -d= -f1
-          )
+          done <<< "$THEME_SYMBOLS"
 
           echo "===== Rebuild configuration ====="
           make defconfig
 
-          echo "===== Verify themes ====="
+          echo "===== Verify Vantage theme ====="
 
           grep -q '^CONFIG_PACKAGE_luci-theme-vantage=y$' .config || {
             echo "ERROR: Vantage theme is missing!"
@@ -411,6 +414,7 @@ jobs:
           fi
 
           echo "===== Device configuration verified ====="
+
 
       # 15. 下载编译所需源码包
       - name: Download source packages
