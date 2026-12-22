@@ -26,7 +26,7 @@ jobs:
       - name: Checkout build configuration
         uses: actions/checkout@v4
 
-      # 2. 清理 GitHub Runner 磁盘
+      # 2. 清理 Runner 磁盘
       - name: Free disk space
         run: |
           sudo rm -rf /usr/share/dotnet
@@ -74,11 +74,29 @@ jobs:
           cd zwrt
           git rev-parse HEAD | tee ../zwrt-commit.txt
 
-      # 7. 创建下载缓存目录
+      # 7. 准备固件自定义文件
+      - name: Prepare custom firmware files
+        working-directory: zwrt
+        run: |
+          mkdir -p files
+          cp -a ../files/. files/
+
+          if [ -f files/etc/uci-defaults/99-f7005mv3-defaults ]; then
+            chmod 755 files/etc/uci-defaults/99-f7005mv3-defaults
+          fi
+
+          echo "===== Custom files ====="
+          find files -type f
+
+          test -f files/etc/apk/keys/public-key.pem
+          test -f files/etc/apk/repositories.d/zwrt-builder.list
+          test -f files/etc/uci-defaults/99-f7005mv3-defaults
+
+      # 8. 创建下载缓存目录
       - name: Prepare download cache
         run: mkdir -p zwrt/dl
 
-           # 8. 恢复源码下载缓存
+      # 9. 恢复下载缓存
       - name: Restore download cache
         uses: actions/cache@v4
         with:
@@ -87,24 +105,26 @@ jobs:
           restore-keys: |
             zwrt-f7005-dl-${{ runner.os }}-
 
-      # 9. 添加 Vantage 主题源
+      # 10. 添加 Vantage 主题源
       - name: Add Vantage feed
         run: |
           echo 'src-git vantage https://github.com/anothaDev/luci-theme-vantage.git' >> zwrt/feeds.conf.default
 
-      # 10. 添加自动重启插件
+      # 11. 添加自动重启插件
       - name: Add autoreboot
         run: |
-          git clone --depth 1 https://github.com/f8q8/luci-app-autoreboot.git zwrt/package/luci-app-autoreboot
+          git clone --depth=1 \
+            https://github.com/f8q8/luci-app-autoreboot.git \
+            zwrt/package/luci-app-autoreboot
 
-      # 11. 更新软件源
+      # 12. 更新和安装软件源
       - name: Update and install feeds
         working-directory: zwrt
         run: |
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
-      # 10. 配置 F7005MV3
+      # 13. 配置 F7005MV3
       - name: Configure F7005MV3
         working-directory: zwrt
         run: |
@@ -118,56 +138,51 @@ jobs:
 
           grep -q '^CONFIG_TARGET_zte=y$' .config
           grep -q '^CONFIG_TARGET_zte_zx279133=y$' .config
-          grep -q '^CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005mv3=y$'
-       
-          - name: Set Vantage and LAN defaults
-        working-directory: zwrt
-        run: |
-          mkdir -p files/etc/uci-defaults
-          cat > files/etc/uci-defaults/99-f7005mv3-defaults <<'EOF'
-          #!/bin/sh
+          grep -q '^CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005mv3=y$' .config
 
-          uci set luci.main.mediaurlbase='/luci-static/vantage'
-          uci set network.lan.ipaddr='192.168.0.1'
+          echo "===== Custom package configuration ====="
+          grep -E \
+            'CONFIG_PACKAGE_luci-theme-vantage=|CONFIG_PACKAGE_luci-app-autoreboot=' \
+            .config
 
-          uci commit luci
-          uci commit network
+          grep -q '^CONFIG_PACKAGE_luci-theme-vantage=y$' .config
+          grep -q '^CONFIG_PACKAGE_luci-app-autoreboot=y$' .config
 
-          exit 0
-          EOF
-    
-      # 11. 下载编译所需源码包
+      # 14. 下载编译所需源码包
       - name: Download source packages
         working-directory: zwrt
         run: |
           make download -j4
 
-      # 12. 编译固件
+      # 15. 编译固件
       - name: Build firmware
         working-directory: zwrt
+        shell: bash
         run: |
+          set -o pipefail
           export CCACHE_DIR="$GITHUB_WORKSPACE/.ccache"
           ccache -M 5G
-          make -j$(nproc) || make -j2 V=s
+          make -j"$(nproc)" V=s 2>&1 | tee ../build.log
 
-      # 13. 显示缓存统计
+      # 16. 显示缓存统计
       - name: Show ccache statistics
         if: always()
         run: |
           ccache -s || true
 
-      # 14. 保存编译日志和源码版本
+      # 17. 收集诊断资料
       - name: Collect build information
         if: always()
         run: |
           mkdir -p diagnostics
           cp zwrt-commit.txt diagnostics/ 2>/dev/null || true
           cp zwrt/.config diagnostics/ 2>/dev/null || true
+          cp build.log diagnostics/ 2>/dev/null || true
           cp zwrt/tmp/.config-package.in diagnostics/ 2>/dev/null || true
           df -h > diagnostics/disk-space.txt
           ccache -s > diagnostics/ccache.txt 2>&1 || true
 
-      # 15. 检查并收集固件
+      # 18. 检查并收集固件
       - name: Collect firmware
         if: success()
         run: |
@@ -191,7 +206,7 @@ jobs:
             | sort -z \
             | xargs -0 sha256sum > SHA256SUMS
 
-      # 16. 上传固件
+      # 19. 上传固件
       - name: Upload firmware artifacts
         if: success()
         uses: actions/upload-artifact@v4
@@ -201,7 +216,7 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
-      # 17. 保存诊断资料
+      # 20. 上传诊断资料
       - name: Upload diagnostic artifacts
         if: always()
         uses: actions/upload-artifact@v4
