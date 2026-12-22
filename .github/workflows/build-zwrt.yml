@@ -119,7 +119,23 @@ jobs:
           grep -q '^CONFIG_TARGET_zte=y$' .config
           grep -q '^CONFIG_TARGET_zte_zx279133=y$' .config
           grep -q '^CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005mv3=y$'
+       
+          - name: Set Vantage and LAN defaults
+        working-directory: zwrt
+        run: |
+          mkdir -p files/etc/uci-defaults
+          cat > files/etc/uci-defaults/99-f7005mv3-defaults <<'EOF'
+          #!/bin/sh
 
+          uci set luci.main.mediaurlbase='/luci-static/vantage'
+          uci set network.lan.ipaddr='192.168.0.1'
+
+          uci commit luci
+          uci commit network
+
+          exit 0
+          EOF
+    
       # 11. 下载编译所需源码包
       - name: Download source packages
         working-directory: zwrt
