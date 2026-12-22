@@ -342,63 +342,129 @@ jobs:
 
           
           # ------------------------------------------
-          # 3. 生成所有非 Vantage 主题及其翻译包的禁用配置
+          # 3. 生成所有非 Vantage 主题的禁用配置
           # ------------------------------------------
           echo "===== 3. Generate theme cleanup configuration ====="
 
           python3 - <<'PY'
           import re
+          import sys
           from pathlib import Path
 
-          kconfig = Path("tmp/.config-package.in").read_text()
+          kconfig_file = Path("tmp/.config-package.in")
+          disable_file = Path("tmp/theme-disable.config")
+
+          if not kconfig_file.exists():
+              sys.exit("ERROR: tmp/.config-package.in does not exist")
+
+          kconfig = kconfig_file.read_text(errors="ignore")
+
+          # 获取 Kconfig 中注册的全部软件包
           packages = set(
-              re.findall(r"^config PACKAGE_([A-Za-z0-9_+.-]+)$", kconfig, re.M)
+              re.findall(
+                  r"^config PACKAGE_([A-Za-z0-9_+.-]+)$",
+                  kconfig,
+                  re.M
+              )
           )
+
+          # 只处理实际注册的 LuCI 主题
+          themes = {
+              pkg for pkg in packages
+              if pkg.startswith("luci-theme-")
+          }
 
           keep = {
               "luci-theme-vantage",
               "luci-i18n-vantage-theme-zh-cn",
           }
 
-          disabled = set()
+          # 检查必须保留的 Vantage 主题
+          missing = keep - packages
 
-          # 找出所有非 Vantage 主题包
-          themes = sorted(
-              p for p in packages
-              if p.startswith("luci-theme-") and p not in keep
-          )
+          if missing:
+              sys.exit(
+                  "ERROR: Required Vantage packages are missing:\n"
+                  + "\n".join(sorted(missing))
+              )
 
-          for theme_pkg in themes:
-              disabled.add(theme_pkg)
+          # 搜索主题 Makefile，建立主题与翻译包的对应关系
+          translations = set()
+          unmatched_themes = set()
+
+          for theme_pkg in sorted(themes):
               theme_name = theme_pkg[len("luci-theme-"):]
 
-              # 匹配 luci-i18n-主题名-语言，以及名称中带 theme 的翻译包
-              for pkg in packages:
-                  if not pkg.startswith("luci-i18n-") or pkg in keep:
-                      continue
+              makefiles = []
 
-                  suffix = pkg[len("luci-i18n-"):]
+              for root in ("feeds", "package"):
+                  makefiles.extend(
+                      Path(root).glob(f"**/{theme_pkg}/Makefile")
+                  )
 
-                  if (
-                      suffix == theme_name
-                      or suffix.startswith(theme_name + "-")
-                      or "theme" in suffix
-                  ):
-                      disabled.add(pkg)
+              found_translation = False
 
-          output = Path("tmp/theme-disable.config")
-          output.write_text(
-              "".join(
-                  f"# CONFIG_PACKAGE_{pkg} is not set\n"
-                  for pkg in sorted(disabled)
-              )
+              for makefile in makefiles:
+                  content = makefile.read_text(errors="ignore")
+
+                  # 只识别 Kconfig 中真实注册的翻译包
+                  candidates = set(
+                      re.findall(
+                          r"\bluci-i18n-[A-Za-z0-9_+.-]+",
+                          content
+                      )
+                  )
+
+                  matched = candidates & packages
+
+                  if matched:
+                      translations.update(matched)
+                      found_translation = True
+
+              if not found_translation:
+                  unmatched_themes.add(theme_pkg)
+
+          # Vantage 翻译包必须保留
+          translations.add("luci-i18n-vantage-theme-zh-cn")
+
+          # 生成需要禁用的主题和翻译包
+          disable = ((themes | translations) & packages) - keep
+
+          # 输出禁用配置
+          lines = [
+              f"# CONFIG_PACKAGE_{pkg} is not set"
+              for pkg in sorted(disable)
+          ]
+
+          disable_file.write_text(
+              "\n".join(lines) + ("\n" if lines else "")
           )
 
-          print(f"Found themes: {len(themes)}")
-          print(f"Packages scheduled for disabling: {len(disabled)}")
-          print(output.read_text())
+          print("===== Detected LuCI themes =====")
+          for pkg in sorted(themes):
+              print(f"  {pkg}")
+
+          print("===== Detected theme translations =====")
+          for pkg in sorted(translations):
+              print(f"  {pkg}")
+
+          print("===== Themes without directly detected translations =====")
+          for pkg in sorted(unmatched_themes):
+              print(f"  WARNING: {pkg}")
+
+          print("===== Packages scheduled for removal =====")
+          for pkg in sorted(disable):
+              print(f"  {pkg}")
+
+          print(f"Total themes: {len(themes)}")
+          print(f"Total translations: {len(translations)}")
+          print(f"Total disabled: {len(disable)}")
+
+          print("SUCCESS: Theme cleanup configuration generated.")
           PY
 
+          echo "===== Themes scheduled for removal ====="
+          cat tmp/theme-disable.config
 
           # ------------------------------------------
           # 4. 合并上游配置、主题清理和个人配置
