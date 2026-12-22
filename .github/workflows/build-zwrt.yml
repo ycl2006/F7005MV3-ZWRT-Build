@@ -667,8 +667,6 @@ jobs:
             luci-i18n-vantage-theme-zh-cn \
             luci-i18n-base-zh-cn \
             luci-app-autoreboot \
-            luci-app-fwupdate \
-            luci-i18n-fwupdate-zh-cn \
             firewall4 \
             luci-app-ttyd \
             luci-i18n-ttyd-zh-cn \
