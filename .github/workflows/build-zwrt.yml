@@ -246,6 +246,7 @@ jobs:
 
           echo "Autoreboot source verified."
     
+
       # 12. 更新和安装软件源
       - name: Update and install feeds
         working-directory: zwrt
@@ -253,55 +254,23 @@ jobs:
         run: |
           set -euo pipefail
 
+          echo "===== Update all feeds ====="
           ./scripts/feeds update -a
+
+          echo "===== Install all feeds ====="
           ./scripts/feeds install -a
 
-          # 确保 Vantage 主题进入 package 构建树
+          echo "===== Install Vantage theme ====="
           ./scripts/feeds install luci-theme-vantage
 
-          echo "===== Verify Vantage feed installation ====="
+          echo "===== Verify Vantage source ====="
           test -s feeds/vantage/luci-theme-vantage/Makefile
-          echo "Vantage theme Makefile found."
 
-     
- 
-      # 12.1 下载并安装 Vantage 主题
-      - name: Install Vantage theme
-        working-directory: zwrt
-        shell: bash
-        run: |
-          set -euo pipefail
+          echo "===== Verify Vantage installation ====="
+          test -e package/feeds/vantage/luci-theme-vantage/Makefile
 
-          SRC="$RUNNER_TEMP/luci-theme-vantage"
-          DST="package/luci-theme-vantage"
+          echo "Vantage theme feed installation successful."
 
-          echo "===== Clone Vantage repository ====="
-
-          git clone --depth=1 \
-            https://github.com/anothaDev/luci-theme-vantage.git \
-            "$SRC"
-
-          echo "===== Verify actual theme package ====="
-
-          test -s "$SRC/luci-theme-vantage/Makefile"
-          test -s "$SRC/luci-theme-vantage/po/zh_Hans/vantage-theme.po"
-
-          grep -q '^PKG_NAME:=luci-theme-vantage$' \
-            "$SRC/luci-theme-vantage/Makefile"
-
-          echo "===== Install theme package ====="
-
-          rm -rf "$DST"
-          mkdir -p "$DST"
-
-          cp -a "$SRC/luci-theme-vantage/." "$DST/"
-
-          echo "===== Verify installed package ====="
-
-          test -s "$DST/Makefile"
-          test -s "$DST/po/zh_Hans/vantage-theme.po"
-
-          echo "Vantage theme installed successfully."
 
 
       # 13. 检查自定义软件包源码
