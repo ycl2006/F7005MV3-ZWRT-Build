@@ -151,7 +151,6 @@ jobs:
 
           git rev-parse HEAD | tee ../zwrt-commit.txt
 
-
       # 7. 准备自定义文件
       - name: Prepare custom firmware files
         working-directory: zwrt
@@ -163,6 +162,7 @@ jobs:
           cp -a ../files/. files/
 
           echo "===== Verify custom defaults ====="
+
           test -f files/etc/uci-defaults/zzz-f7005mv3-defaults
           chmod 755 files/etc/uci-defaults/zzz-f7005mv3-defaults
 
@@ -174,7 +174,6 @@ jobs:
           test -f files/etc/uci-defaults/zzz-f7005mv3-defaults
 
           echo "===== Custom files verified ====="
-
 
       # 8. 创建下载缓存目录
       - name: Prepare download cache
@@ -241,6 +240,7 @@ jobs:
           make defconfig
 
           echo "===== Target configuration ====="
+
           grep -E \
             'CONFIG_TARGET_zte=|CONFIG_TARGET_zte_zx279133=|CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005mv3=' \
             .config
@@ -326,8 +326,6 @@ jobs:
           df -h > diagnostics/disk-space.txt
           ccache -s > diagnostics/ccache.txt 2>&1 || true
 
-
-
       # 19. 检查并收集指定固件
       - name: Collect firmware
         if: success()
@@ -342,8 +340,16 @@ jobs:
           mkdir -p firmware
 
           echo "===== Verify firmware files ====="
+
           test -s "$SOURCE/$SYSUPGRADE_SOURCE"
           test -s "$SOURCE/$INITRAMFS_SOURCE"
+
+          echo "===== Locate firmware release information ====="
+
+          find zwrt/build_dir \
+            -type f \
+            -path '*/root-*/etc/openwrt_release' \
+            -print
 
           echo "===== Read actual firmware revision ====="
 
@@ -354,6 +360,7 @@ jobs:
             [ -f "$RELEASE_FILE" ] || continue
 
             TARGET="$(sed -n "s/^DISTRIB_TARGET='\(.*\)'$/\1/p" "$RELEASE_FILE")"
+
             [ "$TARGET" = "zte/zx279133" ] || continue
 
             CURRENT_REVISION="$(sed -n "s/^DISTRIB_REVISION='\(.*\)'$/\1/p" "$RELEASE_FILE")"
@@ -371,6 +378,7 @@ jobs:
             fi
 
             REVISION="$CURRENT_REVISION"
+
           done < <(
             find zwrt/build_dir \
               -type f \
@@ -393,6 +401,7 @@ jobs:
           fi
 
           echo "===== Firmware revision verified ====="
+
           echo "Upstream commit: $UPSTREAM_COMMIT"
           echo "Firmware revision: $REVISION"
 
@@ -411,7 +420,6 @@ jobs:
           echo "===== SHA256SUMS ====="
           cat sha256sums
 
-
       # 20. 上传固件 Artifact（Node.js 24）
       - name: Upload firmware artifacts
         if: success()
@@ -421,8 +429,6 @@ jobs:
           path: firmware/
           retention-days: 90
           if-no-files-found: error
-
-
 
       # 21. 发布 GitHub Release
       - name: Publish firmware release
@@ -460,7 +466,13 @@ jobs:
           REVISION="$(basename "$SYSUPGRADE" .bin)"
           REVISION="${REVISION##*-sysupgrade-}"
 
+          if [[ ! "$REVISION" =~ ^r[0-9]+(\+[0-9]+)?-[0-9a-f]+$ ]]; then
+            echo "ERROR: Invalid release revision: $REVISION"
+            exit 1
+          fi
+
           echo "===== Release information ====="
+
           echo "Tag: $TAG"
           echo "Commit: $SHORT_COMMIT"
           echo "Revision: $REVISION"
