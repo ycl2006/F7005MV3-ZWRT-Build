@@ -266,45 +266,74 @@ jobs:
           echo "Autoreboot source verified."
 
      
+
       # 14. 配置 F7005MV3
       - name: Configure F7005MV3
         working-directory: zwrt
         shell: bash
         run: |
           set -euo pipefail
+          exec > >(tee "$GITHUB_WORKSPACE/configure-f7005mv3.log") 2>&1
 
           echo "======================================"
           echo "F7005MV3 CONFIGURATION"
           echo "======================================"
 
           # ------------------------------------------
-          # Load configuration fragment
+          # Load configuration
           # ------------------------------------------
 
           cp ../configs/f7005mv3.config .config
 
-          echo "===== Initial configuration ====="
-
+          echo "===== Initial defconfig ====="
           make defconfig
+
+          test -s tmp/.config-package.in || {
+            echo "ERROR: tmp/.config-package.in is missing"
+            exit 1
+          }
+
+          # ------------------------------------------
+          # Required package list
+          # ------------------------------------------
+
+          REQUIRED_PACKAGES=(
+            luci-app-autoreboot
+            luci-theme-vantage
+            luci-i18n-vantage-theme-zh-cn
+            luci-i18n-base-zh-cn
+            firewall4
+            luci-app-ttyd
+            luci-i18n-ttyd-zh-cn
+            luci-app-upnp
+            luci-i18n-upnp-zh-cn
+            luci-app-wol
+            luci-i18n-wol-zh-cn
+            luci-app-zte-iptv
+            luci-i18n-zte-iptv-zh-cn
+            luci-app-flowproxy
+            luci-i18n-flowproxy-zh-cn
+            iperf3
+            tcpdump
+            htop
+            curl
+            nano
+            rsync
+          )
 
           # ------------------------------------------
           # Verify package registration
           # ------------------------------------------
 
-          echo "===== Verify custom package registration ====="
+          echo "===== Verify required package registration ====="
 
-          for pkg in \
-            luci-app-autoreboot \
-            luci-theme-vantage \
-            luci-app-zte-iptv \
-            luci-app-flowproxy
-          do
-            if ! grep -q "^config PACKAGE_${pkg}$" tmp/.config-package.in; then
+          for pkg in "${REQUIRED_PACKAGES[@]}"; do
+            if grep -Fqx "config PACKAGE_${pkg}" tmp/.config-package.in; then
+              echo "OK: $pkg registered"
+            else
               echo "ERROR: Package not registered: $pkg"
               exit 1
             fi
-
-            echo "OK: $pkg registered"
           done
 
           # ------------------------------------------
@@ -313,45 +342,67 @@ jobs:
 
           echo "===== Disable unwanted themes ====="
 
-          clean_themes() {
-            local symbol
-            local pkg
+          ALLOWED_THEMES=(
+            luci-theme-vantage
+            luci-i18n-vantage-theme-zh-cn
+          )
 
-            while IFS= read -r symbol; do
-              [ -n "$symbol" ] || continue
+          is_allowed_theme() {
+            local pkg="$1"
+            local allowed
 
-              pkg="${symbol#CONFIG_PACKAGE_}"
-              pkg="${pkg%=y}"
+            for allowed in "${ALLOWED_THEMES[@]}"; do
+              [ "$pkg" = "$allowed" ] && return 0
+            done
 
-              case "$pkg" in
-                luci-theme-vantage|luci-i18n-vantage-theme-zh-cn)
-                  echo "KEEP: $pkg"
-                  ;;
-                *)
-                  echo "DISABLE: $pkg"
-
-                  sed -i "/^CONFIG_PACKAGE_${pkg}=y$/d" .config
-
-                  if ! grep -q "^# CONFIG_PACKAGE_${pkg} is not set$" .config; then
-                    echo "# CONFIG_PACKAGE_${pkg} is not set" >> .config
-                  fi
-                  ;;
-              esac
-
-            done < <(
-              grep -E '^CONFIG_PACKAGE_(luci-theme-[^=]+|luci-i18n-[^=]*theme[^=]*)=y$' .config || true
-            )
+            return 1
           }
 
-          clean_themes
+          while IFS= read -r symbol; do
+            pkg="${symbol#config PACKAGE_}"
+
+            if is_allowed_theme "$pkg"; then
+              echo "KEEP: $pkg"
+              continue
+            fi
+
+            echo "DISABLE: $pkg"
+
+            sed -i "/^CONFIG_PACKAGE_${pkg}=y$/d" .config
+
+            if ! grep -Fqx "# CONFIG_PACKAGE_${pkg} is not set" .config; then
+              echo "# CONFIG_PACKAGE_${pkg} is not set" >> .config
+            fi
+
+          done < <(
+            grep -E '^config PACKAGE_(luci-theme-[^[:space:]]+|luci-i18n-[^[:space:]]*theme[^[:space:]]*)$' \
+              tmp/.config-package.in || true
+          )
 
           # ------------------------------------------
-          # Synchronize configuration
+          # Synchronize final configuration
           # ------------------------------------------
 
-          echo "===== Synchronize final configuration ====="
-
+          echo "===== Final defconfig ====="
           make defconfig
+
+          # ------------------------------------------
+          # Verify target device
+          # ------------------------------------------
+
+          echo "===== Verify target device ====="
+
+          for symbol in \
+            CONFIG_TARGET_zte \
+            CONFIG_TARGET_zte_zx279133 \
+            CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005mv3
+          do
+            grep -Fqx "${symbol}=y" .config || {
+              echo "ERROR: Target symbol missing: $symbol"
+              exit 1
+            }
+            echo "OK: $symbol"
+          done
 
           # ------------------------------------------
           # Verify themes
@@ -359,15 +410,12 @@ jobs:
 
           echo "===== Verify theme configuration ====="
 
-          grep -q '^CONFIG_PACKAGE_luci-theme-vantage=y$' .config || {
-            echo "ERROR: Vantage theme is missing"
-            exit 1
-          }
-
-          grep -q '^CONFIG_PACKAGE_luci-i18n-vantage-theme-zh-cn=y$' .config || {
-            echo "ERROR: Vantage Chinese translation is missing"
-            exit 1
-          }
+          for pkg in "${ALLOWED_THEMES[@]}"; do
+            grep -Fqx "CONFIG_PACKAGE_${pkg}=y" .config || {
+              echo "ERROR: Required theme is not enabled: $pkg"
+              exit 1
+            }
+          done
 
           OTHER_THEMES="$(
             grep -E '^CONFIG_PACKAGE_(luci-theme-[^=]+|luci-i18n-[^=]*theme[^=]*)=y$' .config \
@@ -376,7 +424,7 @@ jobs:
           )"
 
           if [ -n "$OTHER_THEMES" ]; then
-            echo "ERROR: Other themes were enabled after defconfig:"
+            echo "ERROR: Other themes remain enabled:"
             echo "$OTHER_THEMES"
             exit 1
           fi
@@ -384,51 +432,14 @@ jobs:
           echo "SUCCESS: Only Vantage theme is enabled."
 
           # ------------------------------------------
-          # Verify target
-          # ------------------------------------------
-
-          echo "===== Verify target device ====="
-
-          grep -E \
-            'CONFIG_TARGET_zte=|CONFIG_TARGET_zte_zx279133=|CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005mv3=' \
-            .config
-
-          grep -q '^CONFIG_TARGET_zte=y$' .config
-          grep -q '^CONFIG_TARGET_zte_zx279133=y$' .config
-          grep -q '^CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005mv3=y$' .config
-
-          echo "Target device verified."
-
-          # ------------------------------------------
           # Verify required packages
           # ------------------------------------------
 
           echo "===== Verify required packages ====="
 
-          for pkg in \
-            luci-app-autoreboot \
-            luci-theme-vantage \
-            luci-i18n-vantage-theme-zh-cn \
-            firewall4 \
-            luci-app-ttyd \
-            luci-i18n-ttyd-zh-cn \
-            luci-app-upnp \
-            luci-i18n-upnp-zh-cn \
-            luci-app-wol \
-            luci-i18n-wol-zh-cn \
-            luci-app-zte-iptv \
-            luci-i18n-zte-iptv-zh-cn \
-            luci-app-flowproxy \
-            luci-i18n-flowproxy-zh-cn \
-            iperf3 \
-            tcpdump \
-            htop \
-            curl \
-            nano \
-            rsync
-          do
-            if grep -q "^CONFIG_PACKAGE_${pkg}=y$" .config; then
-              echo "OK: $pkg"
+          for pkg in "${REQUIRED_PACKAGES[@]}"; do
+            if grep -Fqx "CONFIG_PACKAGE_${pkg}=y" .config; then
+              echo "OK: $pkg enabled"
             else
               echo "ERROR: Required package is not enabled: $pkg"
               exit 1
@@ -441,18 +452,18 @@ jobs:
 
           echo "===== Verify firewall configuration ====="
 
-          if grep -q '^CONFIG_PACKAGE_firewall=y$' .config; then
+          if grep -Fqx 'CONFIG_PACKAGE_firewall=y' .config; then
             echo "ERROR: Legacy firewall package is enabled"
             exit 1
           fi
 
-          grep -q '^CONFIG_PACKAGE_firewall4=y$' .config || {
+          grep -Fqx 'CONFIG_PACKAGE_firewall4=y' .config || {
             echo "ERROR: firewall4 is missing"
             exit 1
           }
 
           # ------------------------------------------
-          # Save final configuration
+          # Final summary
           # ------------------------------------------
 
           echo "===== Final configuration summary ====="
@@ -464,11 +475,14 @@ jobs:
           grep -E '^CONFIG_PACKAGE_(luci-theme-|luci-i18n-.*theme).*=' .config || true
 
           echo "Required packages:"
-          grep -E '^CONFIG_PACKAGE_(luci-app-autoreboot|firewall4|luci-app-ttyd|luci-app-upnp|luci-app-wol|luci-app-zte-iptv|luci-app-flowproxy|iperf3|tcpdump|htop|curl|nano|rsync)=y$' .config
+          for pkg in "${REQUIRED_PACKAGES[@]}"; do
+            grep -F "CONFIG_PACKAGE_${pkg}=y" .config
+          done
 
           echo "======================================"
           echo "F7005MV3 CONFIGURATION VERIFIED"
           echo "======================================"
+
 
 
       # 15. 下载编译所需源码包
