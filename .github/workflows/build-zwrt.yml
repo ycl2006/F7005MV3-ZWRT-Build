@@ -1,7 +1,6 @@
-
 name: F7005MV3 ZWRT Build
 
-'on':
+on:
   workflow_dispatch:
   schedule:
     - cron: '7,37 * * * *'
@@ -52,7 +51,7 @@ jobs:
 
           LAST_COMMIT=""
           if [ -f .zwrt-last-successful-commit ]; then
-            LAST_COMMIT="$(cat .zwrt-last-successful-commit)"
+            LAST_COMMIT="$(tr -d '[:space:]' < .zwrt-last-successful-commit)"
           fi
 
           echo "Upstream: $UPSTREAM_COMMIT"
@@ -87,14 +86,14 @@ jobs:
       FORCE_UNSAFE_CONFIGURE: 1
 
     steps:
-      # 01. 获取编译配置
+      # 1. 获取编译配置
       - name: Checkout build configuration
         uses: actions/checkout@v6.0.3
         with:
           ref: main
           fetch-depth: 0
 
-      # 02. 清理 Runner 磁盘
+      # 2. 清理 Runner 磁盘
       - name: Free disk space
         run: |
           sudo rm -rf /usr/share/dotnet
@@ -102,7 +101,7 @@ jobs:
           sudo rm -rf /opt/ghc
           df -h
 
-      # 03. 安装编译依赖
+      # 3. 安装编译依赖
       - name: Install build dependencies
         run: |
           sudo apt-get update
@@ -121,20 +120,20 @@ jobs:
             squashfs-tools subversion swig texinfo uglifyjs unzip \
             wget xmlto xxd zlib1g-dev zstd
 
-      # 04. 创建 ccache 目录
+      # 4. 创建 ccache 目录
       - name: Prepare ccache
         run: mkdir -p .ccache
 
-      # 05. 恢复 ccache
+      # 5. 恢复 ccache
       - name: Restore ccache
         uses: actions/cache@v5
         with:
           path: .ccache
-          key: zwrt-f7005-ccache-${{ runner.os }}-${{ github.run_id }}
+          key: zwrt-f7005-ccache-${{ runner.os }}-${{ needs.check-upstream.outputs.short_commit }}
           restore-keys: |
             zwrt-f7005-ccache-${{ runner.os }}-
 
-      # 06. 下载 ZWRT 源码
+      # 6. 下载 ZWRT 源码
       - name: Clone ZWRT next
         env:
           ZWRT_COMMIT: ${{ needs.check-upstream.outputs.commit }}
@@ -150,7 +149,7 @@ jobs:
 
           git rev-parse HEAD | tee ../zwrt-commit.txt
 
-      # 07. 准备自定义文件
+      # 7. 准备自定义文件
       - name: Prepare custom firmware files
         working-directory: zwrt
         shell: bash
@@ -161,84 +160,146 @@ jobs:
           cp -a ../files/. files/
 
           echo "===== Verify custom defaults ====="
-
-          test -f files/etc/uci-defaults/zzz-f7005mv3-defaults
+          test -s files/etc/uci-defaults/zzz-f7005mv3-defaults
           chmod 755 files/etc/uci-defaults/zzz-f7005mv3-defaults
+          test -s files/etc/apk/keys/public-key.pem
+          test -s files/etc/apk/repositories.d/zwrt-builder.list
 
-          test -f files/etc/apk/keys/public-key.pem
-          test -f files/etc/apk/repositories.d/zwrt-builder.list
+          echo "===== Install weekly reboot CRON entry ====="
+          CRON_FILE="files/etc/crontabs/root"
+          CRON_ENTRY='0 5 * * 1 sleep 120 && /sbin/reboot'
+
+          mkdir -p "$(dirname "$CRON_FILE")"
+          touch "$CRON_FILE"
+
+          TEMP_CRON="$(mktemp)"
+          grep -Fvx "$CRON_ENTRY" "$CRON_FILE" > "$TEMP_CRON" || true
+          printf '%s\n' "$CRON_ENTRY" >> "$TEMP_CRON"
+          install -m 600 "$TEMP_CRON" "$CRON_FILE"
+          rm -f "$TEMP_CRON"
+
+          echo "===== Verify weekly reboot CRON ====="
+          grep -Fxq "$CRON_ENTRY" "$CRON_FILE"
+          test "$(grep -Fxc "$CRON_ENTRY" "$CRON_FILE")" -eq 1
+          echo "Weekly reboot CRON verified."
 
           echo "===== Custom files ====="
-          find files -type f
-
+          find files -type f -print | sort
           echo "Custom files verified."
 
-      # 08. 创建下载缓存目录
+      # 8. 创建下载缓存目录
       - name: Prepare download cache
         run: mkdir -p zwrt/dl
 
-      # 09. 恢复下载缓存
+      # 9. 恢复下载缓存
       - name: Restore download cache
         uses: actions/cache@v5
         with:
           path: zwrt/dl
-          key: zwrt-f7005-dl-${{ runner.os }}-${{ github.run_id }}
+          key: zwrt-f7005-dl-${{ runner.os }}-${{ needs.check-upstream.outputs.short_commit }}
           restore-keys: |
             zwrt-f7005-dl-${{ runner.os }}-
 
-      # 10. 添加 Vantage 主题源
+      # 10. 添加 Vantage 官方软件源
       - name: Add Vantage feed
-        run: |
-          echo 'src-git vantage https://github.com/anothaDev/luci-theme-vantage.git' \
-            >> zwrt/feeds.conf.default
-
-
-      # 11. 添加自动重启插件
-      - name: Add autoreboot
+        working-directory: zwrt
         shell: bash
         run: |
           set -euo pipefail
 
-          PKG="zwrt/package/luci-app-autoreboot"
+          FEED='src-git vantage https://github.com/anothaDev/luci-theme-vantage.git'
+          if [ -f feeds.conf ]; then
+            FEEDS_FILE="feeds.conf"
+          else
+            FEEDS_FILE="feeds.conf.default"
+          fi
 
-          echo "===== Clone autoreboot source ====="
+          # 清除已有 vantage 定义，再写入唯一的官方源，避免重复或旧地址残留。
+          TEMP_FEEDS="$(mktemp)"
+          awk '$2 != "vantage" { print }' "$FEEDS_FILE" > "$TEMP_FEEDS"
+          printf '%s\n' "$FEED" >> "$TEMP_FEEDS"
+          install -m 644 "$TEMP_FEEDS" "$FEEDS_FILE"
+          rm -f "$TEMP_FEEDS"
 
-          git clone --depth=1 \
-            https://github.com/f8q8/luci-app-autoreboot.git \
-            "$PKG"
+          echo "===== Active feed configuration ====="
+          echo "File: $FEEDS_FILE"
+          grep -n 'vantage' "$FEEDS_FILE"
 
-          echo "===== Verify autoreboot source files ====="
-
-          test -s "$PKG/Makefile"
-
-          grep -q 'PKG_NAME:=luci-app-autoreboot' "$PKG/Makefile"
-          grep -q 'define Package/luci-app-autoreboot/install' "$PKG/Makefile"
-
-          for file in \
-            files/root/etc/config/autoreboot \
-            files/root/etc/init.d/autoreboot \
-            files/root/usr/lib/lua/luci/model/cbi/autoreboot.lua \
-            files/root/usr/lib/lua/luci/controller/autoreboot.lua
-          do
-            test -s "$PKG/$file" || {
-              echo "ERROR: Missing autoreboot file: $file"
-              exit 1
-            }
-
-            echo "OK: $file"
-          done
-
-          echo "Autoreboot source verified."
-
-      # 12. 更新和安装软件源
+      # 11. 更新和安装软件源
       - name: Update and install feeds
         working-directory: zwrt
         shell: bash
         run: |
           set -euo pipefail
 
+          echo "===== Update all feeds ====="
           ./scripts/feeds update -a
+
+          echo "===== Install all feeds ====="
           ./scripts/feeds install -a
+
+          echo "===== Ensure Vantage theme and Chinese translation are installed ====="
+          ./scripts/feeds install luci-theme-vantage luci-i18n-vantage-theme-zh-cn
+
+          test -s feeds/vantage/luci-theme-vantage/Makefile
+          test -s package/feeds/vantage/luci-theme-vantage/Makefile
+          test -s package/feeds/vantage/luci-theme-vantage/po/zh_Hans/vantage-theme.po
+
+          echo "Vantage feed installation successful."
+
+      # 12. 将 LuCI 默认主题依赖替换为 Vantage
+      - name: Replace default LuCI theme dependency
+        working-directory: zwrt
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "===== Replace Bootstrap dependency with Vantage ====="
+
+          python3 - <<'PYTHON'
+          from pathlib import Path
+
+          root = Path("feeds/luci/collections")
+          files = sorted(root.rglob("Makefile"))
+          if not files:
+              raise SystemExit("ERROR: LuCI collections directory is missing.")
+
+          changed = []
+          for path in files:
+              content = path.read_text(errors="replace")
+              if "+luci-theme-bootstrap" in content:
+                  path.write_text(content.replace(
+                      "+luci-theme-bootstrap", "+luci-theme-vantage"
+                  ))
+                  changed.append(path)
+
+          print("===== Modified collection Makefiles =====")
+          for path in changed:
+              print(f"UPDATED: {path}")
+
+          if not changed:
+              already = [
+                  path for path in files
+                  if "+luci-theme-vantage" in path.read_text(errors="replace")
+              ]
+              if already:
+                  print("Vantage dependency is already configured.")
+              else:
+                  raise SystemExit(
+                      "ERROR: No Bootstrap dependency found. Check LuCI collection Makefiles."
+                  )
+
+          remaining = [
+              path for path in files
+              if "+luci-theme-bootstrap" in path.read_text(errors="replace")
+          ]
+          if remaining:
+              for path in remaining:
+                  print(f"ERROR: Bootstrap dependency remains: {path}")
+              raise SystemExit(1)
+
+          print("SUCCESS: LuCI collection dependencies use Vantage.")
+          PYTHON
 
       # 13. 检查自定义软件包源码
       - name: Verify custom packages
@@ -247,25 +308,15 @@ jobs:
         run: |
           set -euo pipefail
 
-          echo "===== Verify Vantage theme ====="
-
-          grep -R -n 'define Package/luci-theme-vantage' \
-            package feeds
-
-          echo "===== Verify autoreboot source ====="
-
-          PKG="package/luci-app-autoreboot"
+          PKG="package/feeds/vantage/luci-theme-vantage"
+          echo "===== Verify Vantage theme source ====="
 
           test -s "$PKG/Makefile"
+          test -s "$PKG/po/zh_Hans/vantage-theme.po"
+          grep -Fqx 'PKG_NAME:=luci-theme-vantage' "$PKG/Makefile"
 
-          grep -q 'PKG_NAME:=luci-app-autoreboot' "$PKG/Makefile"
+          echo "Vantage theme source and Chinese translation verified."
 
-          grep -q 'define Package/luci-app-autoreboot/install' \
-            "$PKG/Makefile"
-
-          echo "Autoreboot source verified."
-
-     
       # 14. 配置 F7005MV3
       - name: Configure F7005MV3
         working-directory: zwrt
@@ -274,7 +325,6 @@ jobs:
           set -euo pipefail
           export LC_ALL=C
 
-          # 保留配置阶段完整日志；即使 make defconfig 失败也能下载
           exec > >(tee -a "$GITHUB_WORKSPACE/configure-f7005mv3.log") 2>&1
 
           echo "======================================"
@@ -282,100 +332,317 @@ jobs:
           echo "======================================"
 
           test -s ../configs/f7005mv3.config
-          cp ../configs/f7005mv3.config .config
 
-          echo "===== Initial defconfig ====="
+          # ------------------------------------------
+          # 1. 从上游设备定义生成基础配置
+          # ------------------------------------------
+          echo "===== 1. Generate upstream device configuration ====="
+
+          cat > .config <<'EOF'
+          CONFIG_TARGET_zte=y
+          CONFIG_TARGET_zte_zx279133=y
+          CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005mv3=y
+          EOF
+
           make defconfig
 
           test -s .config
           test -s tmp/.config-package.in
 
-          echo "===== Verify custom package registration ====="
+          cp .config .config.upstream
+
+          echo "===== Upstream device configuration generated ====="
+          grep -E '^CONFIG_TARGET_' .config
+
+          # ------------------------------------------
+          # 2. 检查个人配置涉及的软件包是否存在
+          # ------------------------------------------
+          echo "===== 2. Verify package registration ====="
+
           for pkg in \
-            luci-app-autoreboot \
             luci-theme-vantage \
+            luci-i18n-vantage-theme-zh-cn \
+            luci-i18n-base-zh-cn \
+            luci-app-ttyd \
+            luci-i18n-ttyd-zh-cn \
+            luci-app-upnp \
+            luci-i18n-upnp-zh-cn \
+            luci-app-wol \
+            luci-i18n-wol-zh-cn \
             luci-app-zte-iptv \
-            luci-app-flowproxy
+            luci-i18n-zte-iptv-zh-cn \
+            luci-app-flowproxy \
+            luci-i18n-flowproxy-zh-cn \
+            firewall4 \
+            iperf3 \
+            tcpdump \
+            htop \
+            curl \
+            nano \
+            rsync
           do
-            if ! grep -q "^config PACKAGE_${pkg}$" tmp/.config-package.in; then
-              echo "ERROR: Package is not registered in Kconfig: $pkg"
+            if ! grep -Fqx "config PACKAGE_${pkg}" tmp/.config-package.in; then
+              echo "ERROR: Package is not registered: $pkg"
               exit 1
             fi
-            echo "OK: $pkg registered"
+            echo "OK: $pkg"
           done
 
-          # 只处理主题包及明确带 theme 标识的主题翻译包，
-          # 不要误删 luci-app-* 的普通中文翻译包。
-          echo "===== Disable unwanted themes ====="
-          clean_themes() {
-            local symbol pkg
-            while IFS= read -r symbol; do
-              [ -n "$symbol" ] || continue
-              pkg="${symbol#CONFIG_PACKAGE_}"
-              pkg="${pkg%=y}"
+          # ------------------------------------------
+          # 3. 生成所有非 Vantage 主题的禁用配置
+          # ------------------------------------------
+          echo "===== 3. Generate theme cleanup configuration ====="
 
-              case "$pkg" in
-                luci-theme-vantage|luci-i18n-vantage-theme-zh-cn)
-                  echo "KEEP: $pkg"
-                  ;;
-                *)
-                  echo "DISABLE: $pkg"
-                  sed -i "/^CONFIG_PACKAGE_${pkg}=y$/d" .config
-                  if ! grep -Fqx "# CONFIG_PACKAGE_${pkg} is not set" .config; then
-                    echo "# CONFIG_PACKAGE_${pkg} is not set" >> .config
-                  fi
-                  ;;
-              esac
-            done < <(
-              grep -E '^CONFIG_PACKAGE_(luci-theme-[^=]+|luci-i18n-[^=]*theme[^=]*)=y$' .config || true
-            )
+          python3 - <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          kconfig_file = Path("tmp/.config-package.in")
+          disable_file = Path("tmp/theme-disable.config")
+
+          if not kconfig_file.exists():
+              sys.exit("ERROR: tmp/.config-package.in does not exist")
+
+          kconfig = kconfig_file.read_text(errors="ignore")
+
+          packages = set(
+              re.findall(
+                  r"^config PACKAGE_([A-Za-z0-9_+.-]+)$",
+                  kconfig,
+                  re.M
+              )
+          )
+
+          themes = {
+              pkg for pkg in packages
+              if pkg.startswith("luci-theme-")
           }
 
-          clean_themes
+          keep = {
+              "luci-theme-vantage",
+              "luci-i18n-vantage-theme-zh-cn",
+          }
 
-          # 第二次 defconfig 是为了让 Kconfig 正常吸收显式禁用项；
-          # 之后不再手工改 .config，避免配置不同步。
-          echo "===== Synchronize final configuration ====="
+          missing = keep - packages
+          if missing:
+              sys.exit(
+                  "ERROR: Required Vantage packages are missing:\n"
+                  + "\n".join(sorted(missing))
+              )
+
+          translations = set()
+          unmatched_themes = set()
+
+          for theme_pkg in sorted(themes):
+              theme_name = theme_pkg[len("luci-theme-"):]
+              makefiles = []
+              for root in ("feeds", "package"):
+                  makefiles.extend(Path(root).glob(f"**/{theme_pkg}/Makefile"))
+
+              found_translation = False
+              for makefile in makefiles:
+                  content = makefile.read_text(errors="ignore")
+                  basename_match = re.search(
+                      r"^\s*LUCI_BASENAME\s*:?=\s*([A-Za-z0-9_+.-]+)",
+                      content,
+                      re.M
+                  )
+                  basename = basename_match.group(1) if basename_match else theme_name
+                  prefix = f"luci-i18n-{basename}-"
+                  matched = {
+                      pkg for pkg in packages
+                      if pkg.startswith(prefix)
+                  }
+
+                  candidates = set(
+                      re.findall(r"\bluci-i18n-[A-Za-z0-9_+.-]+", content)
+                  )
+                  matched.update(
+                      pkg for pkg in (candidates & packages)
+                      if pkg.startswith(prefix)
+                  )
+
+                  if matched:
+                      translations.update(matched)
+                      found_translation = True
+
+              if not found_translation:
+                  unmatched_themes.add(theme_pkg)
+
+          translations.add("luci-i18n-vantage-theme-zh-cn")
+          disable = ((themes | translations) & packages) - keep
+
+          lines = [
+              f"# CONFIG_PACKAGE_{pkg} is not set"
+              for pkg in sorted(disable)
+          ]
+          disable_file.write_text(
+              "\n".join(lines) + ("\n" if lines else "")
+          )
+
+          print("===== Detected LuCI themes =====")
+          for pkg in sorted(themes):
+              print(f"  {pkg}")
+
+          print("===== Detected theme translations =====")
+          for pkg in sorted(translations):
+              print(f"  {pkg}")
+
+          print("===== Themes without directly detected translations =====")
+          for pkg in sorted(unmatched_themes):
+              print(f"  WARNING: {pkg}")
+
+          print("===== Packages scheduled for removal =====")
+          for pkg in sorted(disable):
+              print(f"  {pkg}")
+
+          print(f"Total themes: {len(themes)}")
+          print(f"Total translations: {len(translations)}")
+          print(f"Total disabled: {len(disable)}")
+          print("SUCCESS: Theme cleanup configuration generated.")
+          PY
+
+          echo "===== Themes scheduled for removal ====="
+          cat tmp/theme-disable.config
+
+          # ------------------------------------------
+          # 4. 合并上游配置、主题清理和个人配置
+          # ------------------------------------------
+          echo "===== 4. Merge configuration fragments ====="
+
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+
+          base = Path(".config")
+          fragments = [
+              Path("tmp/theme-disable.config"),
+              Path("../configs/f7005mv3.config"),
+          ]
+
+          def get_symbol(line):
+              line = line.rstrip("\n")
+              if line.startswith("# CONFIG_") and line.endswith(" is not set"):
+                  return line[2:].split(" is not set", 1)[0]
+              if line.startswith("CONFIG_") and "=" in line:
+                  return line.split("=", 1)[0]
+              return None
+
+          lines = base.read_text().splitlines()
+          merged = {}
+
+          for fragment in fragments:
+              if not fragment.is_file():
+                  raise SystemExit(f"ERROR: Missing fragment: {fragment}")
+
+              updates = {}
+              for line in fragment.read_text().splitlines():
+                  symbol = get_symbol(line)
+                  if symbol:
+                      updates[symbol] = line
+
+              overridden = set(updates)
+              lines = [
+                  line for line in lines
+                  if get_symbol(line) not in overridden
+              ]
+              lines.extend(updates.values())
+              merged.update(updates)
+
+              print(f"Merged: {fragment}")
+              print(f"Configuration entries: {len(updates)}")
+
+          obsolete = "CONFIG_PACKAGE_luci-app-autoreboot"
+          lines = [line for line in lines if get_symbol(line) != obsolete]
+          lines.append(f"# {obsolete} is not set")
+
+          base.write_text("\n".join(lines) + "\n")
+
+          print(f"Total merged configuration entries: {len(merged)}")
+          print("Legacy LuCI autoreboot app forced disabled; CRON is used instead.")
+          PY
+
+          # ------------------------------------------
+          # 5. 让 Kconfig 解析最终配置
+          # ------------------------------------------
+          echo "===== 5. Synchronize final configuration ====="
           make defconfig
+          test -s .config
 
-          echo "===== Verify target ====="
+          # ------------------------------------------
+          # 6. 验证设备型号
+          # ------------------------------------------
+          echo "===== 6. Verify target device ====="
           grep -q '^CONFIG_TARGET_zte=y$' .config
           grep -q '^CONFIG_TARGET_zte_zx279133=y$' .config
           grep -q '^CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005mv3=y$' .config
-          grep -E '^CONFIG_TARGET_zte(_zx279133(_DEVICE_zte_f7005mv3)?)?=y$' .config
+          echo "SUCCESS: F7005MV3 target verified."
 
-          echo "===== Verify Vantage theme ====="
-          grep -q '^CONFIG_PACKAGE_luci-theme-vantage=y$' .config || {
-            echo "ERROR: Vantage theme is not enabled"
-            exit 1
+          # ------------------------------------------
+          # 7. 验证主题
+          # ------------------------------------------
+          echo "===== 7. Verify LuCI themes ====="
+          python3 - <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          config_file = Path(".config")
+          disable_file = Path("tmp/theme-disable.config")
+
+          if not config_file.exists():
+              sys.exit("ERROR: .config does not exist")
+          if not disable_file.exists():
+              sys.exit("ERROR: tmp/theme-disable.config does not exist")
+
+          config = config_file.read_text(errors="ignore")
+          disable_config = disable_file.read_text(errors="ignore")
+
+          enabled = set(
+              re.findall(r"^CONFIG_PACKAGE_([A-Za-z0-9_+.-]+)=y$", config, re.M)
+          )
+          disabled = set(
+              re.findall(
+                  r"^# CONFIG_PACKAGE_([A-Za-z0-9_+.-]+) is not set$",
+                  disable_config,
+                  re.M
+              )
+          )
+          keep = {
+              "luci-theme-vantage",
+              "luci-i18n-vantage-theme-zh-cn",
           }
-          grep -q '^CONFIG_PACKAGE_luci-i18n-vantage-theme-zh-cn=y$' .config || {
-            echo "ERROR: Vantage Chinese translation is not enabled"
-            exit 1
-          }
 
-          OTHER_THEMES="$(grep -E '^CONFIG_PACKAGE_luci-theme-[^=]+=y$' .config \
-            | grep -v '^CONFIG_PACKAGE_luci-theme-vantage=y$' || true)"
-          if [ -n "$OTHER_THEMES" ]; then
-            echo "ERROR: Other LuCI themes remain enabled:"
-            echo "$OTHER_THEMES"
-            exit 1
-          fi
+          missing = keep - enabled
+          if missing:
+              print("ERROR: Required Vantage packages are missing or disabled:")
+              for pkg in sorted(missing):
+                  print(f"  CONFIG_PACKAGE_{pkg}")
+              sys.exit(1)
 
-          OTHER_THEME_I18N="$(grep -E '^CONFIG_PACKAGE_luci-i18n-[^=]*theme[^=]*=y$' .config \
-            | grep -v '^CONFIG_PACKAGE_luci-i18n-vantage-theme-zh-cn=y$' || true)"
-          if [ -n "$OTHER_THEME_I18N" ]; then
-            echo "ERROR: Other theme translations remain enabled:"
-            echo "$OTHER_THEME_I18N"
-            exit 1
-          fi
-          echo "SUCCESS: Only Vantage theme and its Chinese translation are enabled."
+          unexpected = disabled & enabled
+          if unexpected:
+              print("ERROR: Other themes or theme translations remain enabled:")
+              for pkg in sorted(unexpected):
+                  print(f"  CONFIG_PACKAGE_{pkg}=y")
+              sys.exit(1)
 
-          echo "===== Verify required packages ====="
+          print("===== Theme verification =====")
+          print("  Vantage theme: ENABLED")
+          print("  Vantage Chinese translation: ENABLED")
+          print(f"  Disabled packages verified: {len(disabled)}")
+          print("SUCCESS: All scheduled theme cleanup checks passed.")
+          PY
+
+          # ------------------------------------------
+          # 8. 验证所有个人指定的软件包
+          # ------------------------------------------
+          echo "===== 8. Verify required packages ====="
           for pkg in \
-            luci-app-autoreboot \
             luci-theme-vantage \
             luci-i18n-vantage-theme-zh-cn \
+            luci-i18n-base-zh-cn \
             firewall4 \
             luci-app-ttyd \
             luci-i18n-ttyd-zh-cn \
@@ -394,24 +661,37 @@ jobs:
             nano \
             rsync
           do
-            if grep -q "^CONFIG_PACKAGE_${pkg}=y$" .config; then
+            if grep -Fqx "CONFIG_PACKAGE_${pkg}=y" .config; then
               echo "OK: $pkg"
             else
-              echo "ERROR: Required package is not enabled: $pkg"
+              echo "ERROR: Required package not enabled: $pkg"
               exit 1
             fi
           done
 
-          echo "===== Verify firewall ====="
+          # ------------------------------------------
+          # 9. 验证防火墙
+          # ------------------------------------------
+          echo "===== 9. Verify firewall ====="
+          grep -q '^CONFIG_PACKAGE_firewall4=y$' .config
           if grep -q '^CONFIG_PACKAGE_firewall=y$' .config; then
-            echo "ERROR: Legacy firewall package is enabled"
+            echo "ERROR: Legacy firewall package is enabled."
             exit 1
           fi
-          grep -q '^CONFIG_PACKAGE_firewall4=y$' .config
+          echo "SUCCESS: firewall4 enabled, legacy firewall disabled."
 
-          echo "===== Final config summary ====="
-          grep -E '^CONFIG_TARGET_|^CONFIG_PACKAGE_(luci-theme-|luci-i18n-.*theme|luci-app-autoreboot|firewall4|luci-app-ttyd|luci-app-upnp|luci-app-wol|luci-app-zte-iptv|luci-app-flowproxy|iperf3|tcpdump|htop|curl|nano|rsync)' .config || true
+          # ------------------------------------------
+          # 10. 保存最终配置和摘要
+          # ------------------------------------------
+          echo "===== 10. Final configuration summary ====="
+          cp .config .config.final
+
+          grep -E '^CONFIG_TARGET_|^CONFIG_PACKAGE_(luci-theme-|luci-i18n-.*theme|luci-app-ttyd|luci-app-upnp|luci-app-wol|luci-app-zte-iptv|luci-app-flowproxy|firewall4|iperf3|tcpdump|htop|curl|nano|rsync)' \
+            .config || true
+
+          echo "======================================"
           echo "F7005MV3 CONFIGURATION VERIFIED"
+          echo "======================================"
 
       # 15. 下载编译所需源码包
       - name: Download source packages
@@ -419,11 +699,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          exec > >(tee -a "$GITHUB_WORKSPACE/download-sources.log") 2>&1
-
-          echo "===== Download source packages ====="
           make download -j4
-          echo "===== Source download completed ====="
 
       # 16. 编译固件
       - name: Build firmware
@@ -431,143 +707,71 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          exec > >(tee -a "$GITHUB_WORKSPACE/build-firmware-full.log") 2>&1
 
+          exec > >(tee -a "$GITHUB_WORKSPACE/build-firmware-full.log") 2>&1
           export CCACHE_DIR="$GITHUB_WORKSPACE/.ccache"
-          ccache -M 5G
 
           echo "======================================"
           echo "F7005MV3 FIRMWARE BUILD"
           echo "======================================"
 
+          ccache -M 5G
+
           echo "===== Prepare host tools ====="
           make tools/install -j"$(nproc)" V=s
 
           if [ ! -x staging_dir/host/bin/sed ]; then
-            echo "ERROR: Host sed is missing after tools/install"
-            find staging_dir/host -type f -name sed -print || true
+            echo "ERROR: Host sed is missing!"
+            find staging_dir/host -name sed -type f -print || true
             exit 1
           fi
           echo "SUCCESS: Host sed is ready."
 
-          echo "===== Install toolchain ====="
+          echo "===== Prepare target toolchain ====="
           make toolchain/install -j"$(nproc)" V=s
 
-          echo "===== Build autoreboot package separately ====="
-          make package/luci-app-autoreboot/compile V=s
+          echo "===== Verify libgcc runtime library ====="
+          shopt -s nullglob
+          LIBGCC_FILES=(staging_dir/toolchain-*/lib/libgcc_s.so.*)
 
-          echo "===== Verify autoreboot APK ====="
-          mapfile -t APK_FILES < <(
-            find bin/packages -type f -name 'luci-app-autoreboot*.apk' -print
-          )
-          if [ "${#APK_FILES[@]}" -eq 0 ]; then
-            echo "ERROR: Autoreboot APK was not generated"
+          if [ "${#LIBGCC_FILES[@]}" -eq 0 ]; then
+            echo "ERROR: libgcc_s.so.* is missing after toolchain/install."
+            find staging_dir -name 'libgcc_s.so*' -print || true
             exit 1
           fi
-          printf '%s\n' "${APK_FILES[@]}"
+
+          printf 'OK: %s\n' "${LIBGCC_FILES[@]}"
+          echo "SUCCESS: Target toolchain is ready."
 
           echo "===== Build complete firmware ====="
           make -j"$(nproc)" V=s 2>&1 | tee ../build.log
 
-          echo "===== Build completed ====="
+          echo "======================================"
+          echo "FIRMWARE BUILD COMPLETED"
+          echo "======================================"
           ccache -s
 
-      # 17. 验证自动重启是否真正进入固件
-      - name: Verify autoreboot in firmware
-        working-directory: zwrt
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          echo "===== Verify package configuration ====="
-
-          grep -q '^CONFIG_PACKAGE_luci-app-autoreboot=y$' .config || {
-            echo "ERROR: Autoreboot is not enabled."
-            exit 1
-          }
-
-          echo "===== Verify generated APK ====="
-
-          mapfile -t APK_FILES < <(
-            find bin/packages -type f \
-              -name 'luci-app-autoreboot*.apk' \
-              -print
-          )
-
-          if [ "${#APK_FILES[@]}" -eq 0 ]; then
-            echo "ERROR: Autoreboot APK missing."
-            exit 1
-          fi
-
-          printf '%s\n' "${APK_FILES[@]}"
-
-          echo "===== Verify final firmware manifest ====="
-
-          TARGET_DIR="bin/targets/zte/zx279133"
-
-          mapfile -t MANIFESTS < <(
-            find "$TARGET_DIR" -maxdepth 1 -type f \
-              -name '*.manifest' \
-              -print
-          )
-
-          if [ "${#MANIFESTS[@]}" -eq 0 ]; then
-            echo "ERROR: Firmware manifest not found."
-            exit 1
-          fi
-
-          FOUND=false
-
-          for MANIFEST in "${MANIFESTS[@]}"; do
-            echo "Checking: $MANIFEST"
-
-            if grep -Eq '^luci-app-autoreboot[[:space:]]' "$MANIFEST"; then
-              FOUND=true
-              echo "OK: Autoreboot included in firmware."
-              grep -E '^luci-app-autoreboot[[:space:]]' "$MANIFEST"
-              break
-            fi
-          done
-
-          if [ "$FOUND" != true ]; then
-            echo "ERROR: Autoreboot APK exists but is not included in firmware."
-            exit 1
-          fi
-
-          echo "SUCCESS: Autoreboot verified in final firmware."
-
-
-      # 18. 显示缓存统计
+      # 17. 显示缓存统计
       - name: Show ccache statistics
         if: always()
-        run: |
-          ccache -s || true
+        run: ccache -s || true
 
-      
-      # 19. 收集诊断资料
+      # 18. 收集诊断资料
       - name: Collect build information
         if: always()
         shell: bash
         run: |
-          set -euo pipefail
           mkdir -p diagnostics
 
           cp zwrt-commit.txt diagnostics/ 2>/dev/null || true
           cp zwrt/.config diagnostics/ 2>/dev/null || true
-          cp zwrt/.config.old diagnostics/ 2>/dev/null || true
+          cp zwrt/.config.upstream diagnostics/ 2>/dev/null || true
+          cp zwrt/.config.final diagnostics/ 2>/dev/null || true
           cp zwrt/tmp/.config-package.in diagnostics/ 2>/dev/null || true
-          cp zwrt/feeds.conf diagnostics/ 2>/dev/null || true
-          cp zwrt/feeds.conf.default diagnostics/ 2>/dev/null || true
 
           cp configure-f7005mv3.log diagnostics/ 2>/dev/null || true
-          cp download-sources.log diagnostics/ 2>/dev/null || true
           cp build.log diagnostics/ 2>/dev/null || true
           cp build-firmware-full.log diagnostics/ 2>/dev/null || true
-
-          if [ -d zwrt/bin/packages ]; then
-            find zwrt/bin/packages -type f -name 'luci-app-autoreboot*.apk' \
-              -exec cp -t diagnostics/ {} + 2>/dev/null || true
-          fi
 
           df -h > diagnostics/disk-space.txt
           ccache -s > diagnostics/ccache.txt 2>&1 || true
@@ -575,13 +779,13 @@ jobs:
           echo "===== Diagnostic files ====="
           ls -lh diagnostics/
 
-      # 20. 检查并收集指定固件
+      # 19. 检查并收集指定固件
       - name: Collect firmware
         if: success()
         shell: bash
         run: |
           set -euo pipefail
-          
+
           SOURCE="zwrt/bin/targets/zte/zx279133"
           SYSUPGRADE_SOURCE="zwrt-zte-zx279133-zte_f7005mv3-squashfs-sysupgrade.bin"
           INITRAMFS_SOURCE="zwrt-zte-zx279133-zte_f7005mv3-initramfs.itb"
@@ -589,19 +793,16 @@ jobs:
           mkdir -p firmware
 
           echo "===== Verify firmware files ====="
-
           test -s "$SOURCE/$SYSUPGRADE_SOURCE"
           test -s "$SOURCE/$INITRAMFS_SOURCE"
 
           echo "===== Locate firmware release information ====="
-
           find zwrt/build_dir \
             -type f \
             -path '*/root-*/etc/openwrt_release' \
             -print
 
           echo "===== Read actual firmware revision ====="
-
           REVISION=""
           UPSTREAM_COMMIT="$(cat zwrt-commit.txt)"
 
@@ -609,7 +810,6 @@ jobs:
             [ -f "$RELEASE_FILE" ] || continue
 
             TARGET="$(sed -n "s/^DISTRIB_TARGET='\(.*\)'$/\1/p" "$RELEASE_FILE")"
-
             [ "$TARGET" = "zte/zx279133" ] || continue
 
             CURRENT_REVISION="$(sed -n "s/^DISTRIB_REVISION='\(.*\)'$/\1/p" "$RELEASE_FILE")"
@@ -627,7 +827,6 @@ jobs:
             fi
 
             REVISION="$CURRENT_REVISION"
-
           done < <(
             find zwrt/build_dir \
               -type f \
@@ -641,7 +840,6 @@ jobs:
           fi
 
           REVISION_HASH="${REVISION##*-}"
-
           if [[ "$UPSTREAM_COMMIT" != "$REVISION_HASH"* ]]; then
             echo "ERROR: Firmware revision does not match upstream commit"
             echo "Upstream: $UPSTREAM_COMMIT"
@@ -650,7 +848,6 @@ jobs:
           fi
 
           echo "===== Firmware revision verified ====="
-
           echo "Upstream commit: $UPSTREAM_COMMIT"
           echo "Firmware revision: $REVISION"
 
@@ -660,7 +857,6 @@ jobs:
           cp "$SOURCE/$INITRAMFS_SOURCE" "firmware/$INITRAMFS_SOURCE"
 
           cd firmware
-
           sha256sum "$SYSUPGRADE" "$INITRAMFS_SOURCE" > sha256sums
 
           echo "===== Final firmware files ====="
@@ -669,7 +865,7 @@ jobs:
           echo "===== SHA256SUMS ====="
           cat sha256sums
 
-      # 21. 上传固件 Artifact
+      # 20. 上传固件 Artifact
       - name: Upload firmware artifacts
         if: success()
         uses: actions/upload-artifact@v6
@@ -679,7 +875,17 @@ jobs:
           retention-days: 90
           if-no-files-found: error
 
-      # 22. 发布 GitHub Release
+      # 20.1 上传诊断 Artifact
+      - name: Upload diagnostics artifacts
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: F7005MV3-ZWRT-diagnostics-${{ github.run_number }}
+          path: diagnostics/
+          retention-days: 14
+          if-no-files-found: ignore
+
+      # 21. 发布 GitHub Release
       - name: Publish firmware release
         if: success()
         env:
@@ -721,224 +927,25 @@ jobs:
           fi
 
           echo "===== Release information ====="
-
           echo "Tag: $TAG"
           echo "Commit: $SHORT_COMMIT"
           echo "Revision: $REVISION"
           echo "Sysupgrade: $(basename "$SYSUPGRADE")"
+
+          NOTES_FILE="$(mktemp)"
+          cat > "$NOTES_FILE" <<EOF
+          F7005MV3 ZWRT 自动编译固件。
+
+          Upstream commit: $(cat zwrt-commit.txt)
+          Firmware revision: ${REVISION}
+          Build run: ${GITHUB_RUN_NUMBER}
+          EOF
 
           gh release create "$TAG" \
             "$SYSUPGRADE" \
             "$INITRAMFS" \
             "$SHA256SUMS" \
             --title "ZWRT-F7005MV3 (${SHORT_COMMIT})" \
-            --notes "F7005MV3 ZWRT 自动编译固件。
+            --notes-file "$NOTES_FILE"
 
-          Upstream commit: $(cat zwrt-commit.txt)
-          Firmware revision: ${REVISION}
-          Build run: ${GITHUB_RUN_NUMBER}
-          Build time: $(date -u '+%Y-%m-%d %H:%M UTC')" \
-            --latest
-
-          echo "===== Verify GitHub Release assets ====="
-
-          RELEASE_JSON="$(gh api \
-            "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}")"
-
-          ASSET_NAME="$(basename "$SYSUPGRADE")"
-
-          DIGEST="$(jq -r \
-            --arg name "$ASSET_NAME" \
-            '.assets[] | select(.name == $name) | .digest // empty' \
-            <<< "$RELEASE_JSON")"
-
-          if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-            echo "ERROR: GitHub Release SHA256 digest is missing or invalid"
-            echo "Asset: $ASSET_NAME"
-            echo "Digest: ${DIGEST:-missing}"
-            exit 1
-          fi
-
-          echo "===== Release verification successful ====="
-          echo "Asset: $ASSET_NAME"
-          echo "Digest: $DIGEST"
-
-      # 23. 保存成功编译的上游 Commit
-      # 在诊断上传前保存，避免诊断 Artifact 上传异常造成重复编译。
-      - name: Save successful upstream commit
-        if: success()
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          WORKSPACE="$GITHUB_WORKSPACE"
-          UPSTREAM_COMMIT="$(tr -d '[:space:]' < "$WORKSPACE/zwrt-commit.txt")"
-
-          if [[ ! "$UPSTREAM_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "ERROR: Invalid upstream commit: $UPSTREAM_COMMIT"
-            exit 1
-          fi
-
-          git -C "$WORKSPACE" config user.name "github-actions[bot]"
-          git -C "$WORKSPACE" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          for attempt in 1 2 3; do
-            echo "===== Push attempt ${attempt}/3 ====="
-            git -C "$WORKSPACE" fetch origin main
-            git -C "$WORKSPACE" checkout -B main origin/main
-
-            printf '%s\n' "$UPSTREAM_COMMIT" > "$WORKSPACE/.zwrt-last-successful-commit"
-            git -C "$WORKSPACE" add .zwrt-last-successful-commit
-
-            if git -C "$WORKSPACE" diff --cached --quiet; then
-              echo "Commit record unchanged."
-              exit 0
-            fi
-
-            git -C "$WORKSPACE" commit -m "chore: update last successful ZWRT commit"
-            if git -C "$WORKSPACE" push origin HEAD:main; then
-              echo "SUCCESS: Upstream commit record updated."
-              exit 0
-            fi
-
-            echo "WARNING: Push failed; retrying from latest origin/main."
-            sleep 3
-          done
-
-          echo "ERROR: Failed to update upstream commit after 3 attempts."
-          exit 1
-
-      # 24. 上传诊断资料
-      - name: Upload diagnostic artifacts
-        if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: F7005MV3-Diagnostics-${{ github.run_number }}
-          path: diagnostics/
-          retention-days: 90
-          if-no-files-found: ignore
-
-  # ==========================================
-  # 3. 清理旧 Actions 记录和 Releases
-  # ==========================================
-  cleanup:
-    name: Cleanup old builds and releases
-    needs: [check-upstream, build]
-    if: always() && needs.check-upstream.result == 'success'
-    runs-on: ubuntu-24.04
-
-    steps:
-      - name: Keep latest 5 firmware builds and latest 10 failed diagnostics
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          WORKFLOW_FILE="build-zwrt.yml"
-          KEEP_FIRMWARE=5
-          KEEP_FAILED=10
-          declare -A KEEP_RUNS=()
-          FIRMWARE_COUNT=0
-          FAILED_COUNT=0
-
-          echo "======================================"
-          echo "1. Read workflow runs"
-          echo "======================================"
-
-          mapfile -t RUNS < <(
-            gh api --paginate \
-              "repos/${GITHUB_REPOSITORY}/actions/workflows/${WORKFLOW_FILE}/runs?per_page=100" \
-              --jq '.workflow_runs[] | [.id, .run_number, .created_at, .status, (.conclusion // "")] | @tsv'
-          )
-
-          echo "======================================"
-          echo "2. Preserve latest firmware builds"
-          echo "======================================"
-
-          for entry in "${RUNS[@]}"; do
-            IFS=$'\t' read -r RUN_ID RUN_NUMBER CREATED_AT STATUS CONCLUSION <<< "$entry"
-            [ "$STATUS" = "completed" ] || continue
-
-            HAS_FIRMWARE="$(gh api \
-              "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/artifacts?per_page=100" \
-              --jq '[.artifacts[].name | select(startswith("F7005MV3-ZWRT-"))] | length > 0')"
-
-            if [ "$HAS_FIRMWARE" = "true" ] && [ "$FIRMWARE_COUNT" -lt "$KEEP_FIRMWARE" ]; then
-              KEEP_RUNS["$RUN_ID"]=1
-              FIRMWARE_COUNT=$((FIRMWARE_COUNT + 1))
-              echo "KEEP FIRMWARE: Run $RUN_NUMBER / $RUN_ID ($CREATED_AT)"
-            fi
-          done
-
-          echo "======================================"
-          echo "3. Preserve recent failed/cancelled diagnostics"
-          echo "======================================"
-
-          for entry in "${RUNS[@]}"; do
-            IFS=$'\t' read -r RUN_ID RUN_NUMBER CREATED_AT STATUS CONCLUSION <<< "$entry"
-            [ "$STATUS" = "completed" ] || continue
-            [ "$CONCLUSION" = "success" ] && continue
-            [ "$RUN_ID" = "$GITHUB_RUN_ID" ] && continue
-
-            if [ "$FAILED_COUNT" -lt "$KEEP_FAILED" ]; then
-              KEEP_RUNS["$RUN_ID"]=1
-              FAILED_COUNT=$((FAILED_COUNT + 1))
-              echo "KEEP DIAGNOSTICS: Run $RUN_NUMBER / $RUN_ID ($CONCLUSION, $CREATED_AT)"
-            fi
-          done
-
-          echo "Retained firmware runs: $FIRMWARE_COUNT"
-          echo "Retained failed runs: $FAILED_COUNT"
-
-          echo "======================================"
-          echo "4. Delete old completed workflow runs"
-          echo "======================================"
-
-          for entry in "${RUNS[@]}"; do
-            IFS=$'\t' read -r RUN_ID RUN_NUMBER CREATED_AT STATUS CONCLUSION <<< "$entry"
-
-            if [ "$RUN_ID" = "$GITHUB_RUN_ID" ]; then
-              echo "SKIP CURRENT RUN: $RUN_ID"
-              continue
-            fi
-            if [ "$STATUS" != "completed" ]; then
-              echo "SKIP ACTIVE RUN: $RUN_ID ($STATUS)"
-              continue
-            fi
-            if [[ -n "${KEEP_RUNS[$RUN_ID]+yes}" ]]; then
-              continue
-            fi
-
-            echo "DELETE OLD RUN: $RUN_NUMBER / $RUN_ID ($CONCLUSION, $CREATED_AT)"
-            gh api --method DELETE \
-              "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}"
-          done
-
-          echo "======================================"
-          echo "5. Keep latest 5 GitHub Releases"
-          echo "======================================"
-
-          mapfile -t RELEASES < <(
-            gh release list --limit 100 \
-              --json tagName,createdAt,isDraft,isPrerelease \
-              --jq '.[] | select(.tagName | startswith("zwrt-")) | select(.isDraft == false and .isPrerelease == false) | [.tagName, .createdAt] | @tsv'
-          )
-
-          RELEASE_COUNT=0
-          for entry in "${RELEASES[@]}"; do
-            IFS=$'\t' read -r TAG CREATED_AT <<< "$entry"
-            if [ "$RELEASE_COUNT" -lt 5 ]; then
-              RELEASE_COUNT=$((RELEASE_COUNT + 1))
-              echo "KEEP RELEASE: $TAG ($CREATED_AT)"
-            else
-              echo "DELETE RELEASE: $TAG ($CREATED_AT)"
-              gh release delete "$TAG" --cleanup-tag --yes
-            fi
-          done
-
-          echo "======================================"
-          echo "Cleanup completed"
-          echo "Retained firmware runs: $FIRMWARE_COUNT"
-          echo "Retained failed runs: $FAILED_COUNT"
-          echo "Retained releases: $RELEASE_COUNT"
+          rm -f "$NOTES_FILE"
