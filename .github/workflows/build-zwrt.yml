@@ -224,7 +224,7 @@ jobs:
           echo "File: $FEEDS_FILE"
           grep -n 'vantage' "$FEEDS_FILE"
 
-      # 11. 更新和安装软件源
+      # 11. 更新和安装软件源（含兜底定位）
       - name: 11 - Update and install feeds
         working-directory: zwrt
         shell: bash
@@ -237,8 +237,20 @@ jobs:
           echo "===== Install all feeds ====="
           ./scripts/feeds install -a
 
+          echo "===== Inspect vantage feed layout ====="
+          find feeds package -maxdepth 4 -iname '*vantage*' || true
+
           echo "===== Ensure Vantage theme and Chinese translation are installed ====="
-          ./scripts/feeds install luci-theme-vantage luci-i18n-vantage-theme-zh-cn
+          ./scripts/feeds install -f -p vantage luci-theme-vantage luci-i18n-vantage-theme-zh-cn || \
+            ./scripts/feeds install -f luci-theme-vantage luci-i18n-vantage-theme-zh-cn
+
+          if [ ! -e package/feeds/vantage ]; then
+            SRC_DIR="$(find feeds/vantage -maxdepth 3 -name Makefile -exec dirname {} \; | head -n 1 || true)"
+            if [ -n "$SRC_DIR" ]; then
+              mkdir -p package/feeds/vantage
+              ln -sfn "$PWD/$SRC_DIR" "package/feeds/vantage/$(basename "$SRC_DIR")"
+            fi
+          fi
 
           test -s feeds/vantage/luci-theme-vantage/Makefile
           test -s package/feeds/vantage/luci-theme-vantage/Makefile
@@ -348,6 +360,13 @@ jobs:
           grep -E '^CONFIG_TARGET_' .config
 
           echo "===== 2. Verify package registration ====="
+          grep -n 'luci-theme-vantage' tmp/.config-package.in || {
+            echo "=== Debug: vantage in feeds/package ==="
+            find feeds package -maxdepth 4 -iname '*vantage*' || true
+            echo "=== Debug: feeds.conf ==="
+            grep -n 'vantage' feeds.conf feeds.conf.default 2>/dev/null || true
+          }
+
           for pkg in \
             luci-theme-vantage \
             luci-i18n-vantage-theme-zh-cn \
@@ -429,7 +448,6 @@ jobs:
                       re.M
                   )
 
-                  # 与 LuCI luci.mk 的默认命名规则保持一致
                   basename = (
                       basename_match.group(1)
                       if basename_match
