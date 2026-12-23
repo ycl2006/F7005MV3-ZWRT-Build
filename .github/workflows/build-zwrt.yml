@@ -865,6 +865,7 @@ jobs:
           echo "===== SHA256SUMS ====="
           cat sha256sums
 
+
       # 20. 上传固件 Artifact
       - name: Upload firmware artifacts
         if: success()
@@ -874,16 +875,6 @@ jobs:
           path: firmware/
           retention-days: 90
           if-no-files-found: error
-
-      # 20.1 上传诊断 Artifact
-      - name: Upload diagnostics artifacts
-        if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: F7005MV3-ZWRT-diagnostics-${{ github.run_number }}
-          path: diagnostics/
-          retention-days: 14
-          if-no-files-found: ignore
 
       # 21. 发布 GitHub Release
       - name: Publish firmware release
@@ -905,7 +896,7 @@ jobs:
           )
 
           if [ "${#SYSUPGRADE_FILES[@]}" -ne 1 ]; then
-            echo "ERROR: Expected exactly one revision-based sysupgrade image"
+            echo "ERROR: Expected exactly one sysupgrade image"
             find "$DIR" -maxdepth 1 -type f -print
             exit 1
           fi
@@ -918,26 +909,13 @@ jobs:
           test -s "$INITRAMFS"
           test -s "$SHA256SUMS"
 
-          REVISION="$(basename "$SYSUPGRADE" .bin)"
-          REVISION="${REVISION##*-sysupgrade-}"
-
-          if [[ ! "$REVISION" =~ ^r[0-9]+(\+[0-9]+)?-[0-9a-f]+$ ]]; then
-            echo "ERROR: Invalid release revision: $REVISION"
-            exit 1
-          fi
-
-          echo "===== Release information ====="
-          echo "Tag: $TAG"
-          echo "Commit: $SHORT_COMMIT"
-          echo "Revision: $REVISION"
-          echo "Sysupgrade: $(basename "$SYSUPGRADE")"
-
           NOTES_FILE="$(mktemp)"
+          trap 'rm -f "$NOTES_FILE"' EXIT
+
           cat > "$NOTES_FILE" <<EOF
           F7005MV3 ZWRT 自动编译固件。
 
           Upstream commit: $(cat zwrt-commit.txt)
-          Firmware revision: ${REVISION}
           Build run: ${GITHUB_RUN_NUMBER}
           EOF
 
@@ -947,5 +925,65 @@ jobs:
             "$SHA256SUMS" \
             --title "ZWRT-F7005MV3 (${SHORT_COMMIT})" \
             --notes-file "$NOTES_FILE"
+
+      # 22. 保存成功编译的上游 Commit
+      - name: Save successful upstream commit
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          REPO_DIR="$GITHUB_WORKSPACE"
+          UPSTREAM_COMMIT="$(tr -d '[:space:]' < "$REPO_DIR/zwrt-commit.txt")"
+
+          if [[ ! "$UPSTREAM_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "ERROR: Invalid upstream commit SHA"
+            exit 1
+          fi
+
+          git -C "$REPO_DIR" config user.name "github-actions[bot]"
+          git -C "$REPO_DIR" config user.email \
+            "41898282+github-actions[bot]@users.noreply.github.com"
+
+          for attempt in 1 2 3; do
+            echo "Push attempt ${attempt}/3"
+
+            git -C "$REPO_DIR" fetch origin main
+            git -C "$REPO_DIR" checkout -B main origin/main
+
+            printf '%s\n' "$UPSTREAM_COMMIT" \
+              > "$REPO_DIR/.zwrt-last-successful-commit"
+
+            git -C "$REPO_DIR" add .zwrt-last-successful-commit
+
+            if git -C "$REPO_DIR" diff --cached --quiet; then
+              echo "Commit record unchanged."
+              exit 0
+            fi
+
+            git -C "$REPO_DIR" commit \
+              -m "chore: update last successful ZWRT commit"
+
+            if git -C "$REPO_DIR" push origin HEAD:main; then
+              echo "SUCCESS: Upstream commit record updated."
+              exit 0
+            fi
+
+            sleep 3
+          done
+
+          echo "ERROR: Failed to update upstream commit."
+          exit 1
+
+      # 23. 上传诊断 Artifact
+      - name: Upload diagnostics artifacts
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: F7005MV3-ZWRT-diagnostics-${{ github.run_number }}
+          path: diagnostics/
+          retention-days: 14
+          if-no-files-found: ignore
+
 
           rm -f "$NOTES_FILE"
