@@ -5,24 +5,21 @@ on:
   workflow_dispatch:
     inputs:
       force_build:
-        description: 'Force build even if upstream commit matches .zwrt-last-successful-commit'
+        description: 'Force build even if upstream commit matches last recorded commit'
         type: boolean
         default: false
   schedule:
     - cron: '17 * * * *'
 
 permissions:
-  contents: write
+  contents: read
   actions: write
 
 concurrency:
-  group: f7005mv3-build
+  group: f7005mv3-zwrt-build
   cancel-in-progress: false
 
 jobs:
-  # ==========================================
-  # 1. 检查上游更新（每次都执行，用于记录活动）
-  # ==========================================
   check-upstream:
     name: Check upstream ZWRT updates
     runs-on: ubuntu-24.04
@@ -33,11 +30,19 @@ jobs:
       reason: ${{ steps.compare.outputs.reason }}
 
     steps:
-      - name: Checkout build configuration
-        uses: actions/checkout@v6.0.3
+      - name: Checkout repository
+        uses: actions/checkout@v4
         with:
-          ref: main
           fetch-depth: 1
+
+      - name: Restore last built commit cache
+        id: cache-state
+        uses: actions/cache@v4
+        with:
+          path: .zwrt-state
+          key: zwrt-f7005mv3-last-commit-${{ github.run_id }}
+          restore-keys: |
+            zwrt-f7005mv3-last-commit-
 
       - name: Compare upstream commit
         id: compare
@@ -50,37 +55,36 @@ jobs:
 
           UPSTREAM_COMMIT=""
           for attempt in 1 2 3; do
-            UPSTREAM_COMMIT="$(git ls-remote \
-              https://github.com/fxfall/ZWRT.git \
-              refs/heads/next | awk '{print $1}' || true)"
-            if [ -n "$UPSTREAM_COMMIT" ]; then
+            UPSTREAM_COMMIT="$(git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=15 \
+              ls-remote https://github.com/fxfall/ZWRT.git refs/heads/next \
+              | awk '{print $1}' || true)"
+            if [[ -n "$UPSTREAM_COMMIT" ]]; then
               break
             fi
             echo "WARN: git ls-remote attempt $attempt failed, retrying..."
             sleep 3
           done
 
-          if [ -z "$UPSTREAM_COMMIT" ]; then
-            echo "ERROR: Cannot get upstream commit"
+          if [[ -z "$UPSTREAM_COMMIT" ]]; then
+            echo "ERROR: Cannot fetch upstream commit for refs/heads/next"
             exit 1
           fi
 
           SHORT_COMMIT="${UPSTREAM_COMMIT:0:8}"
-
+          STATE_FILE=".zwrt-state/last_commit"
           LAST_COMMIT=""
-          if [ -f .zwrt-last-successful-commit ]; then
+          if [[ -f "$STATE_FILE" ]]; then
+            LAST_COMMIT="$(tr -d '[:space:]' < "$STATE_FILE")"
+          elif [[ -f ".zwrt-last-successful-commit" ]]; then
             LAST_COMMIT="$(tr -d '[:space:]' < .zwrt-last-successful-commit)"
           fi
 
           FORCE_BUILD="${FORCE_BUILD:-false}"
 
-          echo "commit=$UPSTREAM_COMMIT" >> "$GITHUB_OUTPUT"
-          echo "short_commit=$SHORT_COMMIT" >> "$GITHUB_OUTPUT"
-
-          if [ "$GITHUB_EVENT_NAME" != "schedule" ] && [ "$FORCE_BUILD" = "true" ]; then
+          if [[ "$GITHUB_EVENT_NAME" != "schedule" && "$FORCE_BUILD" == "true" ]]; then
             SHOULD_BUILD="true"
             REASON="manual force_build"
-          elif [ "$UPSTREAM_COMMIT" != "$LAST_COMMIT" ]; then
+          elif [[ "$UPSTREAM_COMMIT" != "$LAST_COMMIT" ]]; then
             SHOULD_BUILD="true"
             REASON="upstream commit changed"
           else
@@ -88,20 +92,21 @@ jobs:
             REASON="no upstream update"
           fi
 
-          echo "should_build=$SHOULD_BUILD" >> "$GITHUB_OUTPUT"
-          echo "reason=$REASON" >> "$GITHUB_OUTPUT"
+          {
+            echo "commit=$UPSTREAM_COMMIT"
+            echo "short_commit=$SHORT_COMMIT"
+            echo "should_build=$SHOULD_BUILD"
+            echo "reason=$REASON"
+          } >> "$GITHUB_OUTPUT"
 
           {
             echo "### Upstream Check"
             echo "- Event: \`$GITHUB_EVENT_NAME\`"
-            echo "- Upstream: \`$UPSTREAM_COMMIT\`"
-            echo "- Last successful: \`${LAST_COMMIT:-none}\`"
+            echo "- Upstream (\`refs/heads/next\`): \`$UPSTREAM_COMMIT\`"
+            echo "- Last recorded: \`${LAST_COMMIT:-none}\`"
             echo "- Decision: **$SHOULD_BUILD** ($REASON)"
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # ==========================================
-  # 2. 有变化才编译，并回写 commit 记录
-  # ==========================================
   build:
     name: Build F7005MV3 ZWRT
     needs: check-upstream
@@ -110,112 +115,37 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6.0.3
+        uses: actions/checkout@v4
         with:
-          ref: main
           fetch-depth: 1
 
       - name: Run ZWRT build
+        id: do-build
         env:
           UPSTREAM_COMMIT: ${{ needs.check-upstream.outputs.commit }}
           SHORT_COMMIT: ${{ needs.check-upstream.outputs.short_commit }}
         shell: bash
         run: |
           set -euo pipefail
-          echo "Building ZWRT at $UPSTREAM_COMMIT ($SHORT_COMMIT)..."
-          # 在这里替换为你的实际编译命令 / 脚本
+          echo "Building F7005MV3 ZWRT at $UPSTREAM_COMMIT ($SHORT_COMMIT)..."
+          # 在这里替换为你的实际编译脚本或命令
 
-      - name: Update last successful commit
+      - name: Save built commit state
+        if: success()
         env:
           UPSTREAM_COMMIT: ${{ needs.check-upstream.outputs.commit }}
         shell: bash
         run: |
           set -euo pipefail
+          mkdir -p .zwrt-state
+          printf '%s\n' "$UPSTREAM_COMMIT" > .zwrt-state/last_commit
 
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          printf '%s\n' "$UPSTREAM_COMMIT" > .zwrt-last-successful-commit
-          git add .zwrt-last-successful-commit
-
-          if git diff --cached --quiet; then
-            echo "Commit file already up to date."
-            exit 0
-          fi
-
-          git commit -m "chore: record zwrt commit ${UPSTREAM_COMMIT:0:8}"
-
-          for attempt in 1 2 3; do
-            if git push origin HEAD:main; then
-              echo "Pushed updated commit marker."
-              exit 0
-            fi
-            echo "WARN: push attempt $attempt failed, rebasing and retrying..."
-            git fetch origin main --depth=1
-            git rebase origin/main
-          done
-
-          echo "ERROR: Failed to push .zwrt-last-successful-commit after retries"
-          exit 1
-
-  # ==========================================
-  # 1.1 有变化才编译，并回写 commit 记录
-  # ==========================================
-  build:
-    name: Build F7005MV3 ZWRT
-    needs: check-upstream
-    if: needs.check-upstream.outputs.should_build == 'true'
-    runs-on: ubuntu-24.04
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v6.0.3
+      - name: Cache last built commit
+        if: success()
+        uses: actions/cache/save@v4
         with:
-          ref: main
-          fetch-depth: 1
-
-      - name: Run ZWRT build
-        env:
-          UPSTREAM_COMMIT: ${{ needs.check-upstream.outputs.commit }}
-          SHORT_COMMIT: ${{ needs.check-upstream.outputs.short_commit }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          echo "Building ZWRT at $UPSTREAM_COMMIT ($SHORT_COMMIT)..."
-          # 在这里替换为你的实际编译命令 / 脚本
-
-      - name: Update last successful commit
-        env:
-          UPSTREAM_COMMIT: ${{ needs.check-upstream.outputs.commit }}
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-
-          printf '%s\n' "$UPSTREAM_COMMIT" > .zwrt-last-successful-commit
-          git add .zwrt-last-successful-commit
-
-          if git diff --cached --quiet; then
-            echo "Commit file already up to date."
-            exit 0
-          fi
-
-          git commit -m "chore: record zwrt commit ${UPSTREAM_COMMIT:0:8}"
-
-          for attempt in 1 2 3; do
-            if git push origin HEAD:main; then
-              echo "Pushed updated commit marker."
-              exit 0
-            fi
-            echo "WARN: push attempt $attempt failed, rebasing and retrying..."
-            git fetch origin main --depth=1
-            git rebase origin/main
-          done
-
-          echo "ERROR: Failed to push .zwrt-last-successful-commit after retries"
-          exit 1
+          path: .zwrt-state
+          key: zwrt-f7005mv3-last-commit-${{ github.run_id }}
           
   # ==========================================
   # 2. 编译 F7005MV3
