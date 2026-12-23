@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   # ==========================================
-  # 1. 检查上游更新
+  # 1. 检查上游更新（每次都执行，用于记录活动）
   # ==========================================
   check-upstream:
     name: Check upstream ZWRT updates
@@ -30,6 +30,7 @@ jobs:
       should_build: ${{ steps.compare.outputs.should_build }}
       commit: ${{ steps.compare.outputs.commit }}
       short_commit: ${{ steps.compare.outputs.short_commit }}
+      reason: ${{ steps.compare.outputs.reason }}
 
     steps:
       - name: Checkout build configuration
@@ -73,11 +74,6 @@ jobs:
 
           FORCE_BUILD="${FORCE_BUILD:-false}"
 
-          echo "Upstream: $UPSTREAM_COMMIT"
-          echo "Short commit: $SHORT_COMMIT"
-          echo "Last successful: ${LAST_COMMIT:-none}"
-          echo "Force build: $FORCE_BUILD"
-
           echo "commit=$UPSTREAM_COMMIT" >> "$GITHUB_OUTPUT"
           echo "short_commit=$SHORT_COMMIT" >> "$GITHUB_OUTPUT"
 
@@ -87,16 +83,13 @@ jobs:
           elif [ "$UPSTREAM_COMMIT" != "$LAST_COMMIT" ]; then
             SHOULD_BUILD="true"
             REASON="upstream commit changed"
-          elif [ "$GITHUB_EVENT_NAME" != "schedule" ]; then
-            SHOULD_BUILD="true"
-            REASON="manual dispatch"
           else
             SHOULD_BUILD="false"
             REASON="no upstream update"
           fi
 
           echo "should_build=$SHOULD_BUILD" >> "$GITHUB_OUTPUT"
-          echo "Build decision: $SHOULD_BUILD ($REASON)"
+          echo "reason=$REASON" >> "$GITHUB_OUTPUT"
 
           {
             echo "### Upstream Check"
@@ -105,6 +98,65 @@ jobs:
             echo "- Last successful: \`${LAST_COMMIT:-none}\`"
             echo "- Decision: **$SHOULD_BUILD** ($REASON)"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # ==========================================
+  # 1.1 有变化才编译，并回写 commit 记录
+  # ==========================================
+  build:
+    name: Build F7005MV3 ZWRT
+    needs: check-upstream
+    if: needs.check-upstream.outputs.should_build == 'true'
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6.0.3
+        with:
+          ref: main
+          fetch-depth: 1
+
+      - name: Run ZWRT build
+        env:
+          UPSTREAM_COMMIT: ${{ needs.check-upstream.outputs.commit }}
+          SHORT_COMMIT: ${{ needs.check-upstream.outputs.short_commit }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Building ZWRT at $UPSTREAM_COMMIT ($SHORT_COMMIT)..."
+          # 在这里替换为你的实际编译命令 / 脚本
+
+      - name: Update last successful commit
+        env:
+          UPSTREAM_COMMIT: ${{ needs.check-upstream.outputs.commit }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          printf '%s\n' "$UPSTREAM_COMMIT" > .zwrt-last-successful-commit
+          git add .zwrt-last-successful-commit
+
+          if git diff --cached --quiet; then
+            echo "Commit file already up to date."
+            exit 0
+          fi
+
+          git commit -m "chore: record zwrt commit ${UPSTREAM_COMMIT:0:8}"
+
+          for attempt in 1 2 3; do
+            if git push origin HEAD:main; then
+              echo "Pushed updated commit marker."
+              exit 0
+            fi
+            echo "WARN: push attempt $attempt failed, rebasing and retrying..."
+            git fetch origin main --depth=1
+            git rebase origin/main
+          done
+
+          echo "ERROR: Failed to push .zwrt-last-successful-commit after retries"
+          exit 1
           
   # ==========================================
   # 2. 编译 F7005MV3
