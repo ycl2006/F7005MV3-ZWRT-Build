@@ -386,8 +386,7 @@ jobs:
             tcpdump \
             htop \
             curl \
-            nano \
-            rsync
+            nano
           do
             if ! grep -Eq "^[[:space:]]*config PACKAGE_${pkg}[[:space:]]*\$" tmp/.config-package.in; then
               echo "ERROR: Package is not registered: $pkg"
@@ -677,8 +676,7 @@ jobs:
             tcpdump \
             htop \
             curl \
-            nano \
-            rsync
+            nano
           do
             if grep -Fqx "CONFIG_PACKAGE_${pkg}=y" .config; then
               echo "OK: $pkg"
@@ -687,7 +685,7 @@ jobs:
               exit 1
             fi
           done
-
+          
           echo "===== 9. Verify firewall ====="
           grep -q '^CONFIG_PACKAGE_firewall4=y$' .config
           if grep -q '^CONFIG_PACKAGE_firewall=y$' .config; then
