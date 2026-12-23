@@ -712,15 +712,11 @@ jobs:
           echo "===== Diagnostic files ====="
           ls -lh diagnostics/
 
-      # 19. 上传诊断 Artifact（失败也可取回）
-      - name: 19 - Upload diagnostics artifacts
+      # 19. 检查工作区磁盘状态（见 25 步实际清理）
+      - name: 19 - Check workspace disk space
         if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: F7005MV3-ZWRT-diagnostics-${{ github.run_number }}
-          path: diagnostics/
-          retention-days: 14
-          if-no-files-found: ignore
+        shell: bash
+        run: df -h
 
       # 20. 检查并收集指定固件
       - name: 20 - Collect firmware
@@ -916,3 +912,156 @@ jobs:
 
           echo "ERROR: Failed to update upstream commit."
           exit 1
+
+      # 24. 上传诊断 Artifact（失败也可取回，且不阻断后续）
+      - name: 24 - Upload diagnostics artifacts
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: F7005MV3-ZWRT-diagnostics-${{ github.run_number }}
+          path: diagnostics/
+          retention-days: 14
+          if-no-files-found: ignore
+
+      # 25. 清理工作区临时编译目录
+      - name: 25 - Clean build workspace
+        if: always()
+        shell: bash
+        run: |
+          rm -rf zwrt/build_dir zwrt/staging_dir zwrt/tmp 2>/dev/null || true
+          df -h
+
+  # ==========================================
+  # 3. 清理旧运行记录与旧 Release
+  # ==========================================
+  cleanup:
+    name: Cleanup old runs and releases
+    needs: [check-upstream, build]
+    if: always() && needs.check-upstream.result == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: write
+
+    env:
+      GH_TOKEN: ${{ github.token }}
+      KEEP_SUCCESS: "5"
+      KEEP_FAILURE: "5"
+      KEEP_SKIPPED: "3"
+      KEEP_RELEASES: "5"
+
+    steps:
+      - name: 01 - Prune old workflow runs
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          export REPO="${GITHUB_REPOSITORY}"
+          export WF_FILE="$(basename "${GITHUB_WORKFLOW_REF%@*}")"
+          export CURRENT_RUN_ID="${GITHUB_RUN_ID}"
+
+          echo "Repository : ${REPO}"
+          echo "Workflow   : ${WF_FILE}"
+          echo "Current Run: ${CURRENT_RUN_ID}"
+
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+
+          repo = os.environ["REPO"]
+          wf_file = os.environ["WF_FILE"]
+          current_id = int(os.environ["CURRENT_RUN_ID"])
+
+          limits = {
+              "success": int(os.environ["KEEP_SUCCESS"]),
+              "failure": int(os.environ["KEEP_FAILURE"]),
+              "skipped": int(os.environ["KEEP_SKIPPED"]),
+          }
+
+          runs = []
+          page = 1
+          while True:
+              data = subprocess.check_output(
+                  [
+                      "gh", "api",
+                      f"repos/{repo}/actions/workflows/{wf_file}/runs?per_page=100&page={page}",
+                  ],
+                  text=True,
+              )
+              payload = json.loads(data)
+              batch = payload.get("workflow_runs", [])
+              if not batch:
+                  break
+              runs.extend(batch)
+              if len(batch) < 100:
+                  break
+              page += 1
+
+          runs.sort(key=lambda r: r.get("created_at", ""), reverse=True)
+
+          buckets = {k: [] for k in limits}
+          for r in runs:
+              conclusion = r.get("conclusion")
+              if conclusion in buckets:
+                  buckets[conclusion].append(r)
+
+          for conclusion, keep_n in limits.items():
+              group = buckets[conclusion]
+              to_delete = group[keep_n:]
+              print(f"[{conclusion}] total={len(group)}, keep={keep_n}, delete={len(to_delete)}")
+              for r in to_delete:
+                  rid = r["id"]
+                  if rid == current_id:
+                      continue
+                  rc = subprocess.call(["gh", "api", "-X", "DELETE", f"repos/{repo}/actions/runs/{rid}"])
+                  print(f"  delete run {rid} -> rc={rc}")
+          PY
+
+      - name: 02 - Prune old ZWRT releases
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          export REPO="${GITHUB_REPOSITORY}"
+          export KEEP_RELEASES="${KEEP_RELEASES}"
+
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+
+          repo = os.environ["REPO"]
+          keep_n = int(os.environ["KEEP_RELEASES"])
+
+          releases = []
+          page = 1
+          while True:
+              raw = subprocess.check_output(
+                  ["gh", "api", f"repos/{repo}/releases?per_page=100&page={page}"],
+                  text=True,
+              )
+              batch = json.loads(raw)
+              if not batch:
+                  break
+              releases.extend(batch)
+              if len(batch) < 100:
+                  break
+              page += 1
+
+          zwrt_releases = [
+              r for r in releases
+              if (r.get("tag_name") or "").startswith("zwrt-")
+          ]
+          zwrt_releases.sort(key=lambda r: r.get("created_at", ""), reverse=True)
+
+          to_delete = zwrt_releases[keep_n:]
+          print(f"[releases] total={len(zwrt_releases)}, keep={keep_n}, delete={len(to_delete)}")
+
+          for r in to_delete:
+              rid = r["id"]
+              tag = r["tag_name"]
+              rc_rel = subprocess.call(["gh", "api", "-X", "DELETE", f"repos/{repo}/releases/{rid}"])
+              rc_tag = subprocess.call(["gh", "api", "-X", "DELETE", f"repos/{repo}/git/refs/tags/{tag}"])
+              print(f"  delete release {tag} ({rid}) -> rel_rc={rc_rel}, tag_rc={rc_tag}")
+          PY
