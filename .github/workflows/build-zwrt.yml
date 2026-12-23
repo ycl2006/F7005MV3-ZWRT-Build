@@ -389,7 +389,7 @@ jobs:
             nano \
             rsync
           do
-            if ! grep -Fqx "config PACKAGE_${pkg}" tmp/.config-package.in; then
+            if ! grep -Eq "^[[:space:]]*config PACKAGE_${pkg}[[:space:]]*\$" tmp/.config-package.in; then
               echo "ERROR: Package is not registered: $pkg"
               exit 1
             fi
@@ -410,7 +410,11 @@ jobs:
 
           kconfig = kconfig_file.read_text(errors="ignore")
           packages = set(
-              re.findall(r"^config PACKAGE_([A-Za-z0-9_+.-]+)$", kconfig, re.M)
+              re.findall(
+                  r"^[ \t]*config PACKAGE_([A-Za-z0-9_+.-]+)[ \t]*$",
+                  kconfig,
+                  re.M,
+              )
           )
           themes = {pkg for pkg in packages if pkg.startswith("luci-theme-")}
           keep = {
@@ -491,7 +495,6 @@ jobs:
           print(f"Total disabled: {len(disable)}")
           print("SUCCESS: Theme cleanup configuration generated.")
           PY
-
           echo "===== Themes scheduled for removal ====="
           cat tmp/theme-disable.config
 
