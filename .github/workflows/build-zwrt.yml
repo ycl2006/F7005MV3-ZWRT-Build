@@ -1,3 +1,4 @@
+
 name: F7005MV3 ZWRT Build
 
 on:
@@ -40,14 +41,23 @@ jobs:
       - name: Compare upstream commit
         id: compare
         env:
-          FORCE_BUILD: ${{ inputs.force_build }}
+          FORCE_BUILD: ${{ inputs.force_build || false }}
+          GIT_TERMINAL_PROMPT: '0'
         shell: bash
         run: |
           set -euo pipefail
 
-          UPSTREAM_COMMIT="$(git ls-remote \
-            https://github.com/fxfall/ZWRT.git \
-            refs/heads/next | awk '{print $1}')"
+          UPSTREAM_COMMIT=""
+          for attempt in 1 2 3; do
+            UPSTREAM_COMMIT="$(git ls-remote \
+              https://github.com/fxfall/ZWRT.git \
+              refs/heads/next | awk '{print $1}' || true)"
+            if [ -n "$UPSTREAM_COMMIT" ]; then
+              break
+            fi
+            echo "WARN: git ls-remote attempt $attempt failed, retrying..."
+            sleep 3
+          done
 
           if [ -z "$UPSTREAM_COMMIT" ]; then
             echo "ERROR: Cannot get upstream commit"
@@ -95,7 +105,7 @@ jobs:
             echo "- Last successful: \`${LAST_COMMIT:-none}\`"
             echo "- Decision: **$SHOULD_BUILD** ($REASON)"
           } >> "$GITHUB_STEP_SUMMARY"
-
+          
   # ==========================================
   # 2. 编译 F7005MV3
   # ==========================================
