@@ -739,7 +739,7 @@ jobs:
           set -euo pipefail
           make download -j4
 
-      # 16. 编译固件（含超时与防静默心跳）
+      # 16. 编译固件
       - name: 16 - Build firmware
         working-directory: zwrt
         timeout-minutes: 240
@@ -836,6 +836,7 @@ jobs:
           cp tools.log diagnostics/ 2>/dev/null || true
           cp toolchain.log diagnostics/ 2>/dev/null || true
           cp build.log diagnostics/ 2>/dev/null || true
+          cp build-firmware-full.log diagnostics/ 2>/dev/null || true
 
           df -h > diagnostics/disk-space.txt
           ccache -s > diagnostics/ccache.txt 2>&1 || true
@@ -843,20 +844,9 @@ jobs:
           echo "===== Diagnostic files ====="
           ls -lh diagnostics/
 
-      # 18b. 失败或超时时保留诊断 Artifact
-      - name: 18b - Upload diagnostics on failure
-        if: failure() || cancelled()
-        uses: actions/upload-artifact@v6
-        with:
-          name: F7005MV3-diagnostics-${{ github.run_number }}
-          path: diagnostics/
-          retention-days: 14
-          if-no-files-found: ignore
-
-      # 19. 检查工作区磁盘状态
+      # 19. 检查工作区磁盘状态（见 25 步实际清理）
       - name: 19 - Check workspace disk space
         if: always()
-        shell: bash
         run: df -h
 
       # 20. 检查并收集指定固件
@@ -989,18 +979,235 @@ jobs:
           test -s "$SHA256SUMS"
 
           NOTES_FILE="$(mktemp)"
-          {
-            echo "ZWRT F7005MV3 automated build"
-            echo "- Upstream commit: \`${{ needs.check-upstream.outputs.commit }}\` (\`${SHORT_COMMIT}\`)"
-            echo "- Run: #${GITHUB_RUN_NUMBER}"
-            echo ""
-            cat "$SHA256SUMS"
-          } > "$NOTES_FILE"
+          trap 'rm -f "$NOTES_FILE"' EXIT
+
+          cat > "$NOTES_FILE" <<EOF
+          F7005MV3 ZWRT 自动编译固件。
+
+          Upstream commit: $(cat zwrt-commit.txt)
+          Build run: ${GITHUB_RUN_NUMBER}
+          EOF
 
           gh release create "$TAG" \
             "$SYSUPGRADE" \
             "$INITRAMFS" \
             "$SHA256SUMS" \
-            --title "ZWRT F7005MV3 (${SHORT_COMMIT}) #${GITHUB_RUN_NUMBER}" \
+            --title "ZWRT-F7005MV3 (${SHORT_COMMIT})" \
             --notes-file "$NOTES_FILE"
-          rm -f "$NOTES_FILE"
+
+      # 23. 保存成功编译的上游 Commit
+      - name: 23 - Save successful upstream commit
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          REPO_DIR="$GITHUB_WORKSPACE"
+          UPSTREAM_COMMIT="$(tr -d '[:space:]' < "$REPO_DIR/zwrt-commit.txt")"
+
+          if [[ ! "$UPSTREAM_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "ERROR: Invalid upstream commit SHA"
+            exit 1
+          fi
+
+          git -C "$REPO_DIR" config user.name "github-actions[bot]"
+          git -C "$REPO_DIR" config user.email \
+            "41898282+github-actions[bot]@users.noreply.github.com"
+
+          for attempt in 1 2 3; do
+            echo "Push attempt ${attempt}/3"
+
+            git -C "$REPO_DIR" fetch origin main
+            git -C "$REPO_DIR" checkout -B main origin/main
+
+            printf '%s\n' "$UPSTREAM_COMMIT" \
+              > "$REPO_DIR/.zwrt-last-successful-commit"
+
+            git -C "$REPO_DIR" add .zwrt-last-successful-commit
+
+            if git -C "$REPO_DIR" diff --cached --quiet; then
+              echo "Commit record unchanged."
+              exit 0
+            fi
+
+            git -C "$REPO_DIR" commit \
+              -m "chore: update last successful ZWRT commit"
+
+            if git -C "$REPO_DIR" push origin HEAD:main; then
+              echo "SUCCESS: Upstream commit record updated."
+              exit 0
+            fi
+
+            sleep 3
+          done
+
+          echo "ERROR: Failed to update upstream commit."
+          exit 1
+
+      # 24. 上传诊断 Artifact（失败也可取回，且不阻断后续）
+      - name: 24 - Upload diagnostics artifacts
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: F7005MV3-ZWRT-diagnostics-${{ github.run_number }}
+          path: diagnostics/
+          retention-days: 14
+          if-no-files-found: ignore
+
+      # 25. 清理工作区临时编译目录
+      - name: 25 - Clean build workspace
+        if: always()
+        shell: bash
+        run: |
+          rm -rf zwrt/build_dir zwrt/staging_dir zwrt/tmp 2>/dev/null || true
+          df -h
+
+  # ==========================================
+  # 3. 清理旧运行记录与旧 Release
+  # ==========================================
+  cleanup:
+    name: Cleanup old runs and releases
+    needs: [check-upstream, build]
+    if: always() && needs.check-upstream.result == 'success'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: write
+
+    env:
+      GH_TOKEN: ${{ github.token }}
+      KEEP_SUCCESS: "5"
+      KEEP_FAILURE: "5"
+      KEEP_SKIPPED: "20"
+      KEEP_RELEASES: "5"
+
+    steps:
+      - name: 01 - Prune old workflow runs
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          export REPO="${GITHUB_REPOSITORY}"
+          export WF_FILE="$(basename "${GITHUB_WORKFLOW_REF%@*}")"
+          export CURRENT_RUN_ID="${GITHUB_RUN_ID}"
+
+          echo "Repository : ${REPO}"
+          echo "Workflow   : ${WF_FILE}"
+          echo "Current Run: ${CURRENT_RUN_ID}"
+
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+
+          repo = os.environ["REPO"]
+          wf_file = os.environ["WF_FILE"]
+          current_id = int(os.environ["CURRENT_RUN_ID"])
+
+          limits = {
+              "success": int(os.environ["KEEP_SUCCESS"]),
+              "failure": int(os.environ["KEEP_FAILURE"]),
+              "skipped": int(os.environ["KEEP_SKIPPED"]),
+          }
+
+          runs = []
+          page = 1
+          while True:
+              data = subprocess.check_output(
+                  [
+                      "gh", "api",
+                      f"repos/{repo}/actions/workflows/{wf_file}/runs?per_page=100&page={page}",
+                  ],
+                  text=True,
+              )
+              payload = json.loads(data)
+              batch = payload.get("workflow_runs", [])
+              if not batch:
+                  break
+              runs.extend(batch)
+              if len(batch) < 100:
+                  break
+              page += 1
+
+          runs.sort(key=lambda r: r.get("created_at", ""), reverse=True)
+
+          buckets = {k: [] for k in limits}
+          for r in runs:
+              conclusion = r.get("conclusion")
+              if conclusion in buckets:
+                  buckets[conclusion].append(r)
+
+          for conclusion, keep_n in limits.items():
+              group = buckets[conclusion]
+              to_delete = group[keep_n:]
+              print(f"[{conclusion}] total={len(group)}, keep={keep_n}, delete={len(to_delete)}")
+              for r in to_delete:
+                  rid = r["id"]
+                  if rid == current_id:
+                      continue
+                  rc = subprocess.call(["gh", "api", "-X", "DELETE", f"repos/{repo}/actions/runs/{rid}"])
+                  print(f"  delete run {rid} -> rc={rc}")
+          PY
+
+      - name: 02 - Prune old ZWRT releases
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          export REPO="${GITHUB_REPOSITORY}"
+          export KEEP_RELEASES="${KEEP_RELEASES}"
+
+          python3 - <<'PY'
+          import json
+          import os
+          import subprocess
+
+          repo = os.environ["REPO"]
+          keep_n = int(os.environ["KEEP_RELEASES"])
+
+          releases = []
+          page = 1
+          while True:
+              raw = subprocess.check_output(
+                  ["gh", "api", f"repos/{repo}/releases?per_page=100&page={page}"],
+                  text=True,
+              )
+              batch = json.loads(raw)
+              if not batch:
+                  break
+              releases.extend(batch)
+              if len(batch) < 100:
+                  break
+              page += 1
+
+          zwrt_releases = [
+              r for r in releases
+              if (r.get("tag_name") or "").startswith("zwrt-")
+          ]
+          zwrt_releases.sort(key=lambda r: r.get("created_at", ""), reverse=True)
+
+          to_delete = zwrt_releases[keep_n:]
+          print(f"[releases] total={len(zwrt_releases)}, keep={keep_n}, delete={len(to_delete)}")
+
+          for r in to_delete:
+              rid = r["id"]
+              tag = r["tag_name"]
+              rc_rel = subprocess.call([
+                  "gh", "api", "-X", "DELETE",
+                  f"repos/{repo}/releases/{rid}"
+              ])
+
+              if rc_rel == 0:
+                  rc_tag = subprocess.call([
+                      "gh", "api", "-X", "DELETE",
+                      f"repos/{repo}/git/refs/tags/{tag}"
+                  ])
+              else:
+                  rc_tag = -1
+                  print(f"  WARNING: Release deletion failed; tag preserved: {tag}")
+
+              print(
+                  f"  delete release {tag} ({rid}) "
+                  f"-> rel_rc={rc_rel}, tag_rc={rc_tag}"
+              )
+          PY
