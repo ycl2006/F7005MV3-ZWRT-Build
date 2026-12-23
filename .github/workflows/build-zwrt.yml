@@ -86,23 +86,23 @@ jobs:
       FORCE_UNSAFE_CONFIGURE: 1
 
     steps:
-      # 1. 获取编译配置
-      - name: Checkout build configuration
+      # 01. 获取编译配置
+      - name: 01 - Checkout build configuration
         uses: actions/checkout@v6.0.3
         with:
           ref: main
           fetch-depth: 0
 
-      # 2. 清理 Runner 磁盘
-      - name: Free disk space
+      # 02. 清理 Runner 磁盘
+      - name: 02 - Free disk space
         run: |
           sudo rm -rf /usr/share/dotnet
           sudo rm -rf /usr/local/lib/android
           sudo rm -rf /opt/ghc
           df -h
 
-      # 3. 安装编译依赖
-      - name: Install build dependencies
+      # 03. 安装编译依赖
+      - name: 03 - Install build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -120,12 +120,12 @@ jobs:
             squashfs-tools subversion swig texinfo uglifyjs unzip \
             wget xmlto xxd zlib1g-dev zstd
 
-      # 4. 创建 ccache 目录
-      - name: Prepare ccache
+      # 04. 创建 ccache 目录
+      - name: 04 - Prepare ccache
         run: mkdir -p .ccache
 
-      # 5. 恢复 ccache
-      - name: Restore ccache
+      # 05. 恢复 ccache
+      - name: 05 - Restore ccache
         uses: actions/cache@v5
         with:
           path: .ccache
@@ -133,8 +133,8 @@ jobs:
           restore-keys: |
             zwrt-f7005-ccache-${{ runner.os }}-
 
-      # 6. 下载 ZWRT 源码
-      - name: Clone ZWRT next
+      # 06. 下载 ZWRT 源码
+      - name: 06 - Clone ZWRT next
         env:
           ZWRT_COMMIT: ${{ needs.check-upstream.outputs.commit }}
         run: |
@@ -149,8 +149,8 @@ jobs:
 
           git rev-parse HEAD | tee ../zwrt-commit.txt
 
-      # 7. 准备自定义文件
-      - name: Prepare custom firmware files
+      # 07. 准备自定义文件
+      - name: 07 - Prepare custom firmware files
         working-directory: zwrt
         shell: bash
         run: |
@@ -187,12 +187,12 @@ jobs:
           find files -type f -print | sort
           echo "Custom files verified."
 
-      # 8. 创建下载缓存目录
-      - name: Prepare download cache
+      # 08. 准备下载缓存目录
+      - name: 08 - Prepare download cache
         run: mkdir -p zwrt/dl
 
-      # 9. 恢复下载缓存
-      - name: Restore download cache
+      # 09. 恢复下载缓存
+      - name: 09 - Restore download cache
         uses: actions/cache@v5
         with:
           path: zwrt/dl
@@ -201,7 +201,7 @@ jobs:
             zwrt-f7005-dl-${{ runner.os }}-
 
       # 10. 添加 Vantage 官方软件源
-      - name: Add Vantage feed
+      - name: 10 - Add Vantage feed
         working-directory: zwrt
         shell: bash
         run: |
@@ -214,7 +214,6 @@ jobs:
             FEEDS_FILE="feeds.conf.default"
           fi
 
-          # 清除已有 vantage 定义，再写入唯一的官方源，避免重复或旧地址残留。
           TEMP_FEEDS="$(mktemp)"
           awk '$2 != "vantage" { print }' "$FEEDS_FILE" > "$TEMP_FEEDS"
           printf '%s\n' "$FEED" >> "$TEMP_FEEDS"
@@ -226,7 +225,7 @@ jobs:
           grep -n 'vantage' "$FEEDS_FILE"
 
       # 11. 更新和安装软件源
-      - name: Update and install feeds
+      - name: 11 - Update and install feeds
         working-directory: zwrt
         shell: bash
         run: |
@@ -247,8 +246,8 @@ jobs:
 
           echo "Vantage feed installation successful."
 
-      # 12. 将 LuCI 默认主题依赖替换为 Vantage
-      - name: Replace default LuCI theme dependency
+      # 12. 替换默认 LuCI 主题依赖为 Vantage
+      - name: 12 - Replace default LuCI theme dependency
         working-directory: zwrt
         shell: bash
         run: |
@@ -301,8 +300,8 @@ jobs:
           print("SUCCESS: LuCI collection dependencies use Vantage.")
           PYTHON
 
-      # 13. 检查自定义软件包源码
-      - name: Verify custom packages
+      # 13. 校验自定义软件包源码
+      - name: 13 - Verify custom packages
         working-directory: zwrt
         shell: bash
         run: |
@@ -318,7 +317,7 @@ jobs:
           echo "Vantage theme source and Chinese translation verified."
 
       # 14. 配置 F7005MV3
-      - name: Configure F7005MV3
+      - name: 14 - Configure F7005MV3
         working-directory: zwrt
         shell: bash
         run: |
@@ -333,11 +332,7 @@ jobs:
 
           test -s ../configs/f7005mv3.config
 
-          # ------------------------------------------
-          # 1. 从上游设备定义生成基础配置
-          # ------------------------------------------
           echo "===== 1. Generate upstream device configuration ====="
-
           cat > .config <<'EOF'
           CONFIG_TARGET_zte=y
           CONFIG_TARGET_zte_zx279133=y
@@ -345,20 +340,14 @@ jobs:
           EOF
 
           make defconfig
-
           test -s .config
           test -s tmp/.config-package.in
-
           cp .config .config.upstream
 
           echo "===== Upstream device configuration generated ====="
           grep -E '^CONFIG_TARGET_' .config
 
-          # ------------------------------------------
-          # 2. 检查个人配置涉及的软件包是否存在
-          # ------------------------------------------
           echo "===== 2. Verify package registration ====="
-
           for pkg in \
             luci-theme-vantage \
             luci-i18n-vantage-theme-zh-cn \
@@ -388,11 +377,7 @@ jobs:
             echo "OK: $pkg"
           done
 
-          # ------------------------------------------
-          # 3. 生成所有非 Vantage 主题的禁用配置
-          # ------------------------------------------
           echo "===== 3. Generate theme cleanup configuration ====="
-
           python3 - <<'PY'
           import re
           import sys
@@ -405,20 +390,10 @@ jobs:
               sys.exit("ERROR: tmp/.config-package.in does not exist")
 
           kconfig = kconfig_file.read_text(errors="ignore")
-
           packages = set(
-              re.findall(
-                  r"^config PACKAGE_([A-Za-z0-9_+.-]+)$",
-                  kconfig,
-                  re.M
-              )
+              re.findall(r"^config PACKAGE_([A-Za-z0-9_+.-]+)$", kconfig, re.M)
           )
-
-          themes = {
-              pkg for pkg in packages
-              if pkg.startswith("luci-theme-")
-          }
-
+          themes = {pkg for pkg in packages if pkg.startswith("luci-theme-")}
           keep = {
               "luci-theme-vantage",
               "luci-i18n-vantage-theme-zh-cn",
@@ -450,14 +425,9 @@ jobs:
                   )
                   basename = basename_match.group(1) if basename_match else theme_name
                   prefix = f"luci-i18n-{basename}-"
-                  matched = {
-                      pkg for pkg in packages
-                      if pkg.startswith(prefix)
-                  }
+                  matched = {pkg for pkg in packages if pkg.startswith(prefix)}
 
-                  candidates = set(
-                      re.findall(r"\bluci-i18n-[A-Za-z0-9_+.-]+", content)
-                  )
+                  candidates = set(re.findall(r"\bluci-i18n-[A-Za-z0-9_+.-]+", content))
                   matched.update(
                       pkg for pkg in (candidates & packages)
                       if pkg.startswith(prefix)
@@ -473,30 +443,21 @@ jobs:
           translations.add("luci-i18n-vantage-theme-zh-cn")
           disable = ((themes | translations) & packages) - keep
 
-          lines = [
-              f"# CONFIG_PACKAGE_{pkg} is not set"
-              for pkg in sorted(disable)
-          ]
-          disable_file.write_text(
-              "\n".join(lines) + ("\n" if lines else "")
-          )
+          lines = [f"# CONFIG_PACKAGE_{pkg} is not set" for pkg in sorted(disable)]
+          disable_file.write_text("\n".join(lines) + ("\n" if lines else ""))
 
           print("===== Detected LuCI themes =====")
           for pkg in sorted(themes):
               print(f"  {pkg}")
-
           print("===== Detected theme translations =====")
           for pkg in sorted(translations):
               print(f"  {pkg}")
-
           print("===== Themes without directly detected translations =====")
           for pkg in sorted(unmatched_themes):
               print(f"  WARNING: {pkg}")
-
           print("===== Packages scheduled for removal =====")
           for pkg in sorted(disable):
               print(f"  {pkg}")
-
           print(f"Total themes: {len(themes)}")
           print(f"Total translations: {len(translations)}")
           print(f"Total disabled: {len(disable)}")
@@ -506,13 +467,8 @@ jobs:
           echo "===== Themes scheduled for removal ====="
           cat tmp/theme-disable.config
 
-          # ------------------------------------------
-          # 4. 合并上游配置、主题清理和个人配置
-          # ------------------------------------------
           echo "===== 4. Merge configuration fragments ====="
-
           python3 - <<'PY'
-          import re
           from pathlib import Path
 
           base = Path(".config")
@@ -543,13 +499,9 @@ jobs:
                       updates[symbol] = line
 
               overridden = set(updates)
-              lines = [
-                  line for line in lines
-                  if get_symbol(line) not in overridden
-              ]
+              lines = [line for line in lines if get_symbol(line) not in overridden]
               lines.extend(updates.values())
               merged.update(updates)
-
               print(f"Merged: {fragment}")
               print(f"Configuration entries: {len(updates)}")
 
@@ -558,30 +510,20 @@ jobs:
           lines.append(f"# {obsolete} is not set")
 
           base.write_text("\n".join(lines) + "\n")
-
           print(f"Total merged configuration entries: {len(merged)}")
           print("Legacy LuCI autoreboot app forced disabled; CRON is used instead.")
           PY
 
-          # ------------------------------------------
-          # 5. 让 Kconfig 解析最终配置
-          # ------------------------------------------
           echo "===== 5. Synchronize final configuration ====="
           make defconfig
           test -s .config
 
-          # ------------------------------------------
-          # 6. 验证设备型号
-          # ------------------------------------------
           echo "===== 6. Verify target device ====="
           grep -q '^CONFIG_TARGET_zte=y$' .config
           grep -q '^CONFIG_TARGET_zte_zx279133=y$' .config
           grep -q '^CONFIG_TARGET_zte_zx279133_DEVICE_zte_f7005mv3=y$' .config
           echo "SUCCESS: F7005MV3 target verified."
 
-          # ------------------------------------------
-          # 7. 验证主题
-          # ------------------------------------------
           echo "===== 7. Verify LuCI themes ====="
           python3 - <<'PY'
           import re
@@ -635,9 +577,6 @@ jobs:
           print("SUCCESS: All scheduled theme cleanup checks passed.")
           PY
 
-          # ------------------------------------------
-          # 8. 验证所有个人指定的软件包
-          # ------------------------------------------
           echo "===== 8. Verify required packages ====="
           for pkg in \
             luci-theme-vantage \
@@ -669,9 +608,6 @@ jobs:
             fi
           done
 
-          # ------------------------------------------
-          # 9. 验证防火墙
-          # ------------------------------------------
           echo "===== 9. Verify firewall ====="
           grep -q '^CONFIG_PACKAGE_firewall4=y$' .config
           if grep -q '^CONFIG_PACKAGE_firewall=y$' .config; then
@@ -680,9 +616,6 @@ jobs:
           fi
           echo "SUCCESS: firewall4 enabled, legacy firewall disabled."
 
-          # ------------------------------------------
-          # 10. 保存最终配置和摘要
-          # ------------------------------------------
           echo "===== 10. Final configuration summary ====="
           cp .config .config.final
 
@@ -694,7 +627,7 @@ jobs:
           echo "======================================"
 
       # 15. 下载编译所需源码包
-      - name: Download source packages
+      - name: 15 - Download source packages
         working-directory: zwrt
         shell: bash
         run: |
@@ -702,7 +635,7 @@ jobs:
           make download -j4
 
       # 16. 编译固件
-      - name: Build firmware
+      - name: 16 - Build firmware
         working-directory: zwrt
         shell: bash
         run: |
@@ -752,12 +685,12 @@ jobs:
           ccache -s
 
       # 17. 显示缓存统计
-      - name: Show ccache statistics
+      - name: 17 - Show ccache statistics
         if: always()
         run: ccache -s || true
 
       # 18. 收集诊断资料
-      - name: Collect build information
+      - name: 18 - Collect build information
         if: always()
         shell: bash
         run: |
@@ -779,8 +712,18 @@ jobs:
           echo "===== Diagnostic files ====="
           ls -lh diagnostics/
 
-      # 19. 检查并收集指定固件
-      - name: Collect firmware
+      # 19. 上传诊断 Artifact（失败也可取回）
+      - name: 19 - Upload diagnostics artifacts
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: F7005MV3-ZWRT-diagnostics-${{ github.run_number }}
+          path: diagnostics/
+          retention-days: 14
+          if-no-files-found: ignore
+
+      # 20. 检查并收集指定固件
+      - name: 20 - Collect firmware
         if: success()
         shell: bash
         run: |
@@ -856,18 +799,17 @@ jobs:
           cp "$SOURCE/$SYSUPGRADE_SOURCE" "firmware/$SYSUPGRADE"
           cp "$SOURCE/$INITRAMFS_SOURCE" "firmware/$INITRAMFS_SOURCE"
 
-          cd firmware
-          sha256sum "$SYSUPGRADE" "$INITRAMFS_SOURCE" > sha256sums
+          (
+            cd firmware
+            sha256sum "$SYSUPGRADE" "$INITRAMFS_SOURCE" > sha256sums
+            echo "===== Final firmware files ====="
+            ls -lh
+            echo "===== SHA256SUMS ====="
+            cat sha256sums
+          )
 
-          echo "===== Final firmware files ====="
-          ls -lh
-
-          echo "===== SHA256SUMS ====="
-          cat sha256sums
-
-
-      # 20. 上传固件 Artifact
-      - name: Upload firmware artifacts
+      # 21. 上传固件 Artifact
+      - name: 21 - Upload firmware artifacts
         if: success()
         uses: actions/upload-artifact@v6
         with:
@@ -876,8 +818,8 @@ jobs:
           retention-days: 90
           if-no-files-found: error
 
-      # 21. 发布 GitHub Release
-      - name: Publish firmware release
+      # 22. 发布 GitHub Release
+      - name: 22 - Publish firmware release
         if: success()
         env:
           GH_TOKEN: ${{ github.token }}
@@ -926,8 +868,8 @@ jobs:
             --title "ZWRT-F7005MV3 (${SHORT_COMMIT})" \
             --notes-file "$NOTES_FILE"
 
-      # 22. 保存成功编译的上游 Commit
-      - name: Save successful upstream commit
+      # 23. 保存成功编译的上游 Commit
+      - name: 23 - Save successful upstream commit
         if: success()
         shell: bash
         run: |
@@ -974,16 +916,3 @@ jobs:
 
           echo "ERROR: Failed to update upstream commit."
           exit 1
-
-      # 23. 上传诊断 Artifact
-      - name: Upload diagnostics artifacts
-        if: always()
-        uses: actions/upload-artifact@v6
-        with:
-          name: F7005MV3-ZWRT-diagnostics-${{ github.run_number }}
-          path: diagnostics/
-          retention-days: 14
-          if-no-files-found: ignore
-
-
-          rm -f "$NOTES_FILE"
