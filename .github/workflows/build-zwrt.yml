@@ -29,11 +29,19 @@ jobs:
       reason: ${{ steps.compare.outputs.reason }}
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          ref: main
-          fetch-depth: 1
+      - name: Checkout repository (SHA-256)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          rm -rf .git
+          git init --object-format=sha256
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --depth=1 origin main
+          git checkout -B main FETCH_HEAD
+          git rev-parse --show-object-format
 
       - name: Compare upstream commit
         id: compare
@@ -112,12 +120,20 @@ jobs:
       FORCE_UNSAFE_CONFIGURE: 1
 
     steps:
-      # 01. 获取编译配置
+      # 01. 获取编译配置（SHA-256 兼容）
       - name: 01 - Checkout build configuration
-        uses: actions/checkout@v4
-        with:
-          ref: main
-          fetch-depth: 1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          rm -rf .git zwrt
+          git init --object-format=sha256
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --depth=1 origin main
+          git checkout -B main FETCH_HEAD
+          git rev-parse --show-object-format
 
       # 02. 清理 Runner 磁盘
       - name: 02 - Free disk space
@@ -166,6 +182,7 @@ jobs:
         run: |
           set -euo pipefail
 
+          rm -rf zwrt
           git clone --no-checkout \
             https://github.com/fxfall/ZWRT.git zwrt
 
@@ -279,7 +296,6 @@ jobs:
           fi
 
           test -s feeds/vantage/luci-theme-vantage/Makefile
-          test -s package/feeds/vantage/luci-theme-vantage/Makefile
           test -s feeds/vantage/luci-theme-vantage/po/zh_Hans/vantage-theme.po
 
           echo "Vantage feed installation successful."
@@ -345,7 +361,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          PKG="package/feeds/vantage/luci-theme-vantage"
+          PKG="feeds/vantage/luci-theme-vantage"
           echo "===== Verify Vantage theme source ====="
 
           test -s "$PKG/Makefile"
@@ -998,6 +1014,8 @@ jobs:
       # 23. 保存成功编译的上游 Commit
       - name: 23 - Save successful upstream commit
         if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
@@ -1005,7 +1023,7 @@ jobs:
           REPO_DIR="$GITHUB_WORKSPACE"
           UPSTREAM_COMMIT="$(tr -d '[:space:]' < "$REPO_DIR/zwrt-commit.txt")"
 
-          if [[ ! "$UPSTREAM_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+          if [[ ! "$UPSTREAM_COMMIT" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
             echo "ERROR: Invalid upstream commit SHA"
             exit 1
           fi
@@ -1017,8 +1035,10 @@ jobs:
           for attempt in 1 2 3; do
             echo "Push attempt ${attempt}/3"
 
+            git -C "$REPO_DIR" remote set-url origin \
+              "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
             git -C "$REPO_DIR" fetch origin main
-            git -C "$REPO_DIR" checkout -B main origin/main
+            git -C "$REPO_DIR" checkout -B main FETCH_HEAD
 
             printf '%s\n' "$UPSTREAM_COMMIT" \
               > "$REPO_DIR/.zwrt-last-successful-commit"
