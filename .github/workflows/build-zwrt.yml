@@ -1,4 +1,3 @@
-
 name: F7005MV3 ZWRT Build
 
 on:
@@ -11,13 +10,13 @@ on:
   schedule:
     - cron: '17 * * * *'
 
-permissions:
-  contents: read
-  actions: write
-
 concurrency:
   group: f7005mv3-zwrt-build
   cancel-in-progress: false
+
+permissions:
+  contents: write
+  actions: write
 
 jobs:
   check-upstream:
@@ -33,16 +32,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
+          ref: main
           fetch-depth: 1
-
-      - name: Restore last built commit cache
-        id: cache-state
-        uses: actions/cache@v4
-        with:
-          path: .zwrt-state
-          key: zwrt-f7005mv3-last-commit-${{ github.run_id }}
-          restore-keys: |
-            zwrt-f7005mv3-last-commit-
 
       - name: Compare upstream commit
         id: compare
@@ -71,12 +62,10 @@ jobs:
           fi
 
           SHORT_COMMIT="${UPSTREAM_COMMIT:0:8}"
-          STATE_FILE=".zwrt-state/last_commit"
+          STATE_FILE=".zwrt-last-successful-commit"
           LAST_COMMIT=""
           if [[ -f "$STATE_FILE" ]]; then
             LAST_COMMIT="$(tr -d '[:space:]' < "$STATE_FILE")"
-          elif [[ -f ".zwrt-last-successful-commit" ]]; then
-            LAST_COMMIT="$(tr -d '[:space:]' < .zwrt-last-successful-commit)"
           fi
 
           FORCE_BUILD="${FORCE_BUILD:-false}"
@@ -107,46 +96,6 @@ jobs:
             echo "- Decision: **$SHOULD_BUILD** ($REASON)"
           } >> "$GITHUB_STEP_SUMMARY"
 
-  build:
-    name: Build F7005MV3 ZWRT
-    needs: check-upstream
-    if: needs.check-upstream.outputs.should_build == 'true'
-    runs-on: ubuntu-24.04
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-
-      - name: Run ZWRT build
-        id: do-build
-        env:
-          UPSTREAM_COMMIT: ${{ needs.check-upstream.outputs.commit }}
-          SHORT_COMMIT: ${{ needs.check-upstream.outputs.short_commit }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          echo "Building F7005MV3 ZWRT at $UPSTREAM_COMMIT ($SHORT_COMMIT)..."
-          # 在这里替换为你的实际编译脚本或命令
-
-      - name: Save built commit state
-        if: success()
-        env:
-          UPSTREAM_COMMIT: ${{ needs.check-upstream.outputs.commit }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p .zwrt-state
-          printf '%s\n' "$UPSTREAM_COMMIT" > .zwrt-state/last_commit
-
-      - name: Cache last built commit
-        if: success()
-        uses: actions/cache/save@v4
-        with:
-          path: .zwrt-state
-          key: zwrt-f7005mv3-last-commit-${{ github.run_id }}
-          
   # ==========================================
   # 2. 编译 F7005MV3
   # ==========================================
@@ -165,10 +114,10 @@ jobs:
     steps:
       # 01. 获取编译配置
       - name: 01 - Checkout build configuration
-        uses: actions/checkout@v6.0.3
+        uses: actions/checkout@v4
         with:
           ref: main
-          fetch-depth: 0
+          fetch-depth: 1
 
       # 02. 清理 Runner 磁盘
       - name: 02 - Free disk space
@@ -203,7 +152,7 @@ jobs:
 
       # 05. 恢复 ccache
       - name: 05 - Restore ccache
-        uses: actions/cache@v5
+        uses: actions/cache@v4
         with:
           path: .ccache
           key: zwrt-f7005-ccache-${{ runner.os }}-${{ needs.check-upstream.outputs.short_commit }}
@@ -270,7 +219,7 @@ jobs:
 
       # 09. 恢复下载缓存
       - name: 09 - Restore download cache
-        uses: actions/cache@v5
+        uses: actions/cache@v4
         with:
           path: zwrt/dl
           key: zwrt-f7005-dl-${{ runner.os }}-${{ needs.check-upstream.outputs.short_commit }}
@@ -321,17 +270,17 @@ jobs:
           ./scripts/feeds install -f -p vantage luci-theme-vantage luci-i18n-vantage-theme-zh-cn || \
             ./scripts/feeds install -f luci-theme-vantage luci-i18n-vantage-theme-zh-cn
 
-          if [ ! -e package/feeds/vantage ]; then
+          if [ ! -e package/feeds/vantage/luci-theme-vantage ]; then
             SRC_DIR="$(find feeds/vantage -maxdepth 3 -name Makefile -exec dirname {} \; | head -n 1 || true)"
             if [ -n "$SRC_DIR" ]; then
-              mkdir -p package/feeds/vantage
-              ln -sfn "$PWD/$SRC_DIR" "package/feeds/vantage/$(basename "$SRC_DIR")"
+              mkdir -p package/feeds/vantage/luci-theme-vantage
+              ln -sfn "$PWD/$SRC_DIR" "package/feeds/vantage/luci-theme-vantage"
             fi
           fi
 
           test -s feeds/vantage/luci-theme-vantage/Makefile
           test -s package/feeds/vantage/luci-theme-vantage/Makefile
-          test -s package/feeds/vantage/luci-theme-vantage/po/zh_Hans/vantage-theme.po
+          test -s feeds/vantage/luci-theme-vantage/po/zh_Hans/vantage-theme.po
 
           echo "Vantage feed installation successful."
 
@@ -895,7 +844,7 @@ jobs:
           echo "===== Diagnostic files ====="
           ls -lh diagnostics/
 
-      # 19. 检查工作区磁盘状态（见 25 步实际清理）
+      # 19. 检查工作区磁盘状态
       - name: 19 - Check workspace disk space
         if: always()
         run: df -h
@@ -989,7 +938,7 @@ jobs:
       # 21. 上传固件 Artifact
       - name: 21 - Upload firmware artifacts
         if: success()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v4
         with:
           name: F7005MV3-ZWRT-${{ github.run_number }}
           path: firmware/
@@ -1082,7 +1031,7 @@ jobs:
             fi
 
             git -C "$REPO_DIR" commit \
-              -m "chore: update last successful ZWRT commit"
+              -m "chore: update last successful ZWRT commit [skip ci]"
 
             if git -C "$REPO_DIR" push origin HEAD:main; then
               echo "SUCCESS: Upstream commit record updated."
@@ -1098,7 +1047,7 @@ jobs:
       # 24. 上传诊断 Artifact（失败也可取回，且不阻断后续）
       - name: 24 - Upload diagnostics artifacts
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v4
         with:
           name: F7005MV3-ZWRT-diagnostics-${{ github.run_number }}
           path: diagnostics/
@@ -1184,6 +1133,8 @@ jobs:
 
           buckets = {k: [] for k in limits}
           for r in runs:
+              if r.get("status") in ("in_progress", "queued"):
+                  continue
               conclusion = r.get("conclusion")
               if conclusion in buckets:
                   buckets[conclusion].append(r)
