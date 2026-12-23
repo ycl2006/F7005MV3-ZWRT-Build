@@ -1176,9 +1176,8 @@ jobs:
           if-no-files-found: ignore
 
 
-  # ==========================================
-  # 24. 保存成功编译的上游 Commit
-  # ==========================================
+
+      # 24. 保存成功编译的上游 Commit
       - name: Save successful upstream commit
         if: success()
         shell: bash
@@ -1188,16 +1187,42 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          cp zwrt-commit.txt .zwrt-last-successful-commit
+          echo "===== Save successful upstream commit ====="
 
-          git add .zwrt-last-successful-commit
+          for attempt in 1 2 3; do
+            echo "===== Push attempt ${attempt}/3 ====="
 
-          if git diff --cached --quiet; then
-            echo "Commit record unchanged."
-          else
+            # 获取远程 main 最新状态
+            git fetch origin main
+
+            # 基于远程最新 main 更新本地分支
+            git checkout -B main origin/main
+
+            # 写入本次成功构建的上游 Commit
+            cp zwrt-commit.txt .zwrt-last-successful-commit
+
+            git add .zwrt-last-successful-commit
+
+            if git diff --cached --quiet; then
+              echo "Commit record unchanged."
+              exit 0
+            fi
+
             git commit -m "chore: update last successful ZWRT commit"
-            git push origin HEAD:main
-          fi
+
+            # 正常推送，不使用强制推送
+            if git push origin HEAD:main; then
+              echo "SUCCESS: Upstream commit record updated."
+              exit 0
+            fi
+
+            echo "WARNING: Push rejected. Will fetch latest main and retry."
+            sleep 3
+          done
+
+          echo "ERROR: Failed to update upstream commit after 3 attempts."
+          exit 1
+
   # ==========================================
   # 25. 清理旧 Actions 记录和 Releases
   # ==========================================
