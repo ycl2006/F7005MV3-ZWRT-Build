@@ -15,12 +15,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+
   # ==========================================
   # 1. 检查上游更新
   # ==========================================
   check-upstream:
     name: Check upstream ZWRT updates
     runs-on: ubuntu-24.04
+
     outputs:
       should_build: ${{ steps.compare.outputs.should_build }}
       commit: ${{ steps.compare.outputs.commit }}
@@ -39,9 +41,17 @@ jobs:
         run: |
           set -euo pipefail
 
-          UPSTREAM_COMMIT="$(git ls-remote \
-            https://github.com/fxfall/ZWRT.git \
-            refs/heads/next | awk '{print $1}')"
+          echo "======================================"
+          echo "CHECK UPSTREAM ZWRT"
+          echo "======================================"
+
+          # 获取 ZWRT next 分支最新 commit
+          UPSTREAM_COMMIT="$(
+            git ls-remote \
+              https://github.com/fxfall/ZWRT.git \
+              refs/heads/next |
+              awk 'NR==1 {print $1}'
+          )"
 
           if [ -z "$UPSTREAM_COMMIT" ]; then
             echo "ERROR: Cannot get upstream commit"
@@ -50,26 +60,46 @@ jobs:
 
           SHORT_COMMIT="${UPSTREAM_COMMIT:0:8}"
 
+          # 读取上一次成功编译的 commit
           LAST_COMMIT=""
+
           if [ -f .zwrt-last-successful-commit ]; then
-            LAST_COMMIT="$(cat .zwrt-last-successful-commit)"
+            LAST_COMMIT="$(tr -d '[:space:]' \
+              < .zwrt-last-successful-commit)"
           fi
 
-          echo "Upstream: $UPSTREAM_COMMIT"
-          echo "Short commit: $SHORT_COMMIT"
-          echo "Last successful: ${LAST_COMMIT:-none}"
+          echo "Upstream commit : $UPSTREAM_COMMIT"
+          echo "Short commit    : $SHORT_COMMIT"
+          echo "Last successful : ${LAST_COMMIT:-none}"
+          echo "Event           : $GITHUB_EVENT_NAME"
 
+          # 输出上游 commit 信息
           echo "commit=$UPSTREAM_COMMIT" >> "$GITHUB_OUTPUT"
           echo "short_commit=$SHORT_COMMIT" >> "$GITHUB_OUTPUT"
 
-          if [ "$GITHUB_EVENT_NAME" != "schedule" ] || \
-             [ "$UPSTREAM_COMMIT" != "$LAST_COMMIT" ]; then
-            echo "should_build=true" >> "$GITHUB_OUTPUT"
-            echo "Build required."
+          # 定时任务：只有上游更新才编译
+          # 手动运行：无论上游是否更新都编译
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
+
+            if [ "$UPSTREAM_COMMIT" != "$LAST_COMMIT" ]; then
+              echo "should_build=true" >> "$GITHUB_OUTPUT"
+              echo "Upstream update detected. Build required."
+            else
+              echo "should_build=false" >> "$GITHUB_OUTPUT"
+              echo "No upstream update. Build skipped."
+            fi
+
           else
-            echo "should_build=false" >> "$GITHUB_OUTPUT"
-            echo "No upstream update. Build skipped."
+
+            echo "should_build=true" >> "$GITHUB_OUTPUT"
+            echo "Manual run detected. Build always required."
+
           fi
+
+          echo "======================================"
+          echo "UPSTREAM CHECK COMPLETED"
+          echo "======================================"
+
 
   # ==========================================
   # 2. 编译 F7005MV3
