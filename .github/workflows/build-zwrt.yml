@@ -2,8 +2,13 @@ name: F7005MV3 ZWRT Build
 
 on:
   workflow_dispatch:
+    inputs:
+      force_build:
+        description: 'Force build even if upstream commit matches .zwrt-last-successful-commit'
+        type: boolean
+        default: false
   schedule:
-    - cron: '7,37 * * * *'
+    - cron: '17 * * * *'
 
 permissions:
   contents: write
@@ -34,6 +39,8 @@ jobs:
 
       - name: Compare upstream commit
         id: compare
+        env:
+          FORCE_BUILD: ${{ inputs.force_build }}
         shell: bash
         run: |
           set -euo pipefail
@@ -54,21 +61,40 @@ jobs:
             LAST_COMMIT="$(tr -d '[:space:]' < .zwrt-last-successful-commit)"
           fi
 
+          FORCE_BUILD="${FORCE_BUILD:-false}"
+
           echo "Upstream: $UPSTREAM_COMMIT"
           echo "Short commit: $SHORT_COMMIT"
           echo "Last successful: ${LAST_COMMIT:-none}"
+          echo "Force build: $FORCE_BUILD"
 
           echo "commit=$UPSTREAM_COMMIT" >> "$GITHUB_OUTPUT"
           echo "short_commit=$SHORT_COMMIT" >> "$GITHUB_OUTPUT"
 
-          if [ "$GITHUB_EVENT_NAME" != "schedule" ] || \
-             [ "$UPSTREAM_COMMIT" != "$LAST_COMMIT" ]; then
-            echo "should_build=true" >> "$GITHUB_OUTPUT"
-            echo "Build required."
+          if [ "$GITHUB_EVENT_NAME" != "schedule" ] && [ "$FORCE_BUILD" = "true" ]; then
+            SHOULD_BUILD="true"
+            REASON="manual force_build"
+          elif [ "$UPSTREAM_COMMIT" != "$LAST_COMMIT" ]; then
+            SHOULD_BUILD="true"
+            REASON="upstream commit changed"
+          elif [ "$GITHUB_EVENT_NAME" != "schedule" ]; then
+            SHOULD_BUILD="true"
+            REASON="manual dispatch"
           else
-            echo "should_build=false" >> "$GITHUB_OUTPUT"
-            echo "No upstream update. Build skipped."
+            SHOULD_BUILD="false"
+            REASON="no upstream update"
           fi
+
+          echo "should_build=$SHOULD_BUILD" >> "$GITHUB_OUTPUT"
+          echo "Build decision: $SHOULD_BUILD ($REASON)"
+
+          {
+            echo "### Upstream Check"
+            echo "- Event: \`$GITHUB_EVENT_NAME\`"
+            echo "- Upstream: \`$UPSTREAM_COMMIT\`"
+            echo "- Last successful: \`${LAST_COMMIT:-none}\`"
+            echo "- Decision: **$SHOULD_BUILD** ($REASON)"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   # ==========================================
   # 2. 编译 F7005MV3
@@ -494,6 +520,7 @@ jobs:
           print(f"Total disabled: {len(disable)}")
           print("SUCCESS: Theme cleanup configuration generated.")
           PY
+
           echo "===== Themes scheduled for removal ====="
           cat tmp/theme-disable.config
 
@@ -685,7 +712,7 @@ jobs:
               exit 1
             fi
           done
-          
+
           echo "===== 9. Verify firewall ====="
           grep -q '^CONFIG_PACKAGE_firewall4=y$' .config
           if grep -q '^CONFIG_PACKAGE_firewall=y$' .config; then
@@ -697,7 +724,7 @@ jobs:
           echo "===== 10. Final configuration summary ====="
           cp .config .config.final
 
-          grep -E '^CONFIG_TARGET_|^CONFIG_PACKAGE_(luci-theme-|luci-i18n-.*theme|luci-app-ttyd|luci-app-upnp|luci-app-wol|luci-app-zte-iptv|luci-app-flowproxy|firewall4|iperf3|tcpdump|htop|curl|nano|rsync)' \
+          grep -E '^CONFIG_TARGET_|^CONFIG_PACKAGE_(luci-theme-|luci-i18n-.*theme|luci-app-ttyd|luci-app-upnp|luci-app-wol|luci-app-zte-iptv|luci-app-flowproxy|firewall4|iperf3|tcpdump|htop|curl|nano)' \
             .config || true
 
           echo "======================================"
@@ -1025,7 +1052,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       KEEP_SUCCESS: "5"
       KEEP_FAILURE: "5"
-      KEEP_SKIPPED: "3"
+      KEEP_SKIPPED: "20"
       KEEP_RELEASES: "5"
 
     steps:
