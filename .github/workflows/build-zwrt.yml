@@ -412,26 +412,36 @@ jobs:
           for theme_pkg in sorted(themes):
               theme_name = theme_pkg[len("luci-theme-"):]
               makefiles = []
+
               for root in ("feeds", "package"):
-                  makefiles.extend(Path(root).glob(f"**/{theme_pkg}/Makefile"))
+                  makefiles.extend(
+                      Path(root).glob(f"**/{theme_pkg}/Makefile")
+                  )
 
               found_translation = False
+
               for makefile in makefiles:
                   content = makefile.read_text(errors="ignore")
+
                   basename_match = re.search(
                       r"^\s*LUCI_BASENAME\s*:?=\s*([A-Za-z0-9_+.-]+)",
                       content,
                       re.M
                   )
-                  basename = basename_match.group(1) if basename_match else theme_name
-                  prefix = f"luci-i18n-{basename}-"
-                  matched = {pkg for pkg in packages if pkg.startswith(prefix)}
 
-                  candidates = set(re.findall(r"\bluci-i18n-[A-Za-z0-9_+.-]+", content))
-                  matched.update(
-                      pkg for pkg in (candidates & packages)
-                      if pkg.startswith(prefix)
+                  # 与 LuCI luci.mk 的默认命名规则保持一致
+                  basename = (
+                      basename_match.group(1)
+                      if basename_match
+                      else theme_name
                   )
+
+                  prefix = f"luci-i18n-{basename}-"
+
+                  matched = {
+                      pkg for pkg in packages
+                      if pkg.startswith(prefix)
+                  }
 
                   if matched:
                       translations.update(matched)
@@ -449,7 +459,7 @@ jobs:
           print("===== Detected LuCI themes =====")
           for pkg in sorted(themes):
               print(f"  {pkg}")
-          print("===== Detected theme translations =====")
+          print("===== Confirmed theme translations =====")
           for pkg in sorted(translations):
               print(f"  {pkg}")
           print("===== Themes without directly detected translations =====")
@@ -517,6 +527,55 @@ jobs:
           echo "===== 5. Synchronize final configuration ====="
           make defconfig
           test -s .config
+
+          echo "===== 5.1 Verify all custom configuration entries ====="
+          python3 - <<'PY'
+          from pathlib import Path
+          import sys
+
+          source = Path("../configs/f7005mv3.config")
+          final = Path(".config")
+
+          def get_symbol(line):
+              line = line.rstrip()
+
+              if line.startswith("# CONFIG_") and line.endswith(" is not set"):
+                  return line[2:].split(" is not set", 1)[0]
+
+              if line.startswith("CONFIG_") and "=" in line:
+                  return line.split("=", 1)[0]
+
+              return None
+
+          expected = {}
+          for line in source.read_text().splitlines():
+              symbol = get_symbol(line)
+              if symbol:
+                  expected[symbol] = line.rstrip()
+
+          actual = {}
+          for line in final.read_text().splitlines():
+              symbol = get_symbol(line)
+              if symbol:
+                  actual[symbol] = line.rstrip()
+
+          errors = []
+
+          for symbol, wanted in sorted(expected.items()):
+              got = actual.get(symbol)
+              if got != wanted:
+                  errors.append((symbol, wanted, got))
+
+          if errors:
+              print("ERROR: Custom configuration was not fully preserved:")
+              for symbol, wanted, got in errors:
+                  print(f"\n{symbol}")
+                  print(f"  Expected: {wanted}")
+                  print(f"  Actual:   {got or '<missing>'}")
+              sys.exit(1)
+
+          print(f"SUCCESS: All {len(expected)} custom configuration entries verified.")
+          PY
 
           echo "===== 6. Verify target device ====="
           grep -q '^CONFIG_TARGET_zte=y$' .config
@@ -1061,7 +1120,22 @@ jobs:
           for r in to_delete:
               rid = r["id"]
               tag = r["tag_name"]
-              rc_rel = subprocess.call(["gh", "api", "-X", "DELETE", f"repos/{repo}/releases/{rid}"])
-              rc_tag = subprocess.call(["gh", "api", "-X", "DELETE", f"repos/{repo}/git/refs/tags/{tag}"])
-              print(f"  delete release {tag} ({rid}) -> rel_rc={rc_rel}, tag_rc={rc_tag}")
+              rc_rel = subprocess.call([
+                  "gh", "api", "-X", "DELETE",
+                  f"repos/{repo}/releases/{rid}"
+              ])
+
+              if rc_rel == 0:
+                  rc_tag = subprocess.call([
+                      "gh", "api", "-X", "DELETE",
+                      f"repos/{repo}/git/refs/tags/{tag}"
+                  ])
+              else:
+                  rc_tag = -1
+                  print(f"  WARNING: Release deletion failed; tag preserved: {tag}")
+
+              print(
+                  f"  delete release {tag} ({rid}) "
+                  f"-> rel_rc={rc_rel}, tag_rc={rc_tag}"
+              )
           PY
