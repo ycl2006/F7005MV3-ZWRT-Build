@@ -113,20 +113,30 @@ jobs:
             echo "- Decision: **$SHOULD_BUILD** ($REASON)"
           } >> "$GITHUB_STEP_SUMMARY"
 
+      
       - name: Trigger firmware build
         if: steps.check.outputs.should_build == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          UPSTREAM_COMMIT: ${{ steps.check.outputs.upstream_commit }}
         shell: bash
         run: |
           set -euo pipefail
 
+          if [[ ! "$UPSTREAM_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "ERROR: Invalid upstream commit SHA"
+            exit 1
+          fi
+
           echo "New upstream commit detected."
+          echo "Pinned commit: $UPSTREAM_COMMIT"
           echo "Triggering F7005MV3 firmware build..."
 
           gh workflow run build-zwrt.yml \
             --repo "$GITHUB_REPOSITORY" \
             --ref main \
-            -f force_build=true
+            -f force_build=true \
+            -f zwrt_ref="$UPSTREAM_COMMIT"
 
           echo "Build workflow dispatched successfully."
+          echo "Pinned upstream commit: $UPSTREAM_COMMIT"
