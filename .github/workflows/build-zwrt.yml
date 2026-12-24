@@ -1090,7 +1090,7 @@ jobs:
   cleanup:
     name: Cleanup old runs and releases
     needs: [check-upstream, build]
-    if: always() && needs.check-upstream.result == 'success'
+    if: needs.build.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
