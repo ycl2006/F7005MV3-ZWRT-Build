@@ -9,7 +9,9 @@
 <p align="center">
   <a href="https://github.com/ycl2006/F7005MV3-ZWRT-Build/actions/workflows/build-zwrt.yml">
     <img src="https://github.com/ycl2006/F7005MV3-ZWRT-Build/actions/workflows/build-zwrt.yml/badge.svg" alt="Build Status">
-    [![Poll ZWRT Upstream](https://github.com/ycl2006/F7005MV3-ZWRT-Build/actions/workflows/poll-upstream.yml/badge.svg)](https://github.com/ycl2006/F7005MV3-ZWRT-Build/actions/workflows/poll-upstream.yml)
+  </a>
+  <a href="https://github.com/ycl2006/F7005MV3-ZWRT-Build/actions/workflows/poll-upstream.yml">
+    <img src="https://github.com/ycl2006/F7005MV3-ZWRT-Build/actions/workflows/poll-upstream.yml/badge.svg" alt="Poll ZWRT Upstream">
   </a>
 </p>
 
