@@ -9,7 +9,7 @@ on:
         default: false
 
   schedule:
-    - cron: '13,43 * * * *'
+    - cron: '15 * * * *'
 
 permissions:
   contents: write
