@@ -7,16 +7,18 @@ on:
         description: 'Force build even if upstream commit matches last recorded commit'
         type: boolean
         default: false
+
   schedule:
-     - cron: '13,43 * * * *'
+    - cron: '13,43 * * * *'
+
+permissions:
+  contents: write
+  actions: write
 
 concurrency:
   group: f7005mv3-zwrt-build
   cancel-in-progress: false
 
-permissions:
-  contents: write
-  actions: write
 
 jobs:
   check-upstream:
