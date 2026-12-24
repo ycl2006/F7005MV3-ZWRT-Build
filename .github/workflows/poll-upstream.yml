@@ -1,0 +1,132 @@
+
+name: Poll ZWRT Upstream
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 * * * *'
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: f7005mv3-upstream-poll
+  cancel-in-progress: false
+
+jobs:
+  poll:
+    name: Check upstream and trigger build
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Check upstream commit
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          REPO="$GITHUB_REPOSITORY"
+          STATE_FILE=".zwrt-last-successful-commit"
+
+          echo "===== 1. Get upstream commit ====="
+
+          UPSTREAM_COMMIT=""
+          for attempt in 1 2 3; do
+            UPSTREAM_COMMIT="$(
+              git ls-remote https://github.com/fxfall/ZWRT.git refs/heads/next \
+              | awk 'NR==1 {print $1}'
+            )"
+
+            if [[ "$UPSTREAM_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+              break
+            fi
+
+            echo "Upstream check attempt $attempt failed."
+            sleep 5
+          done
+
+          if [[ ! "$UPSTREAM_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "ERROR: Cannot obtain valid upstream commit."
+            exit 1
+          fi
+
+          echo "Upstream: $UPSTREAM_COMMIT"
+
+          echo "===== 2. Read last successful commit ====="
+
+          LAST_COMMIT="$(
+            gh api "repos/$REPO/contents/$STATE_FILE?ref=main" \
+              --jq '.content' 2>/dev/null \
+              | tr -d '\n' \
+              | base64 -d 2>/dev/null \
+              | tr -d '[:space:]' \
+              || true
+          )"
+
+          echo "Last successful: ${LAST_COMMIT:-none}"
+
+          echo "===== 3. Check existing build runs ====="
+
+          ACTIVE_RUNS="$(
+            gh api "repos/$REPO/actions/workflows/build-zwrt.yml/runs?per_page=100" \
+              --jq '[.workflow_runs[]
+                | select(
+                    .status == "in_progress" or
+                    .status == "queued" or
+                    .status == "waiting" or
+                    .status == "requested" or
+                    .status == "pending"
+                  )
+              ] | length'
+          )"
+
+          echo "Active build runs: $ACTIVE_RUNS"
+
+          echo "===== 4. Decide whether to build ====="
+
+          if [[ "$ACTIVE_RUNS" -gt 0 ]]; then
+            SHOULD_BUILD="false"
+            REASON="build already running or queued"
+          elif [[ "$UPSTREAM_COMMIT" != "$LAST_COMMIT" ]]; then
+            SHOULD_BUILD="true"
+            REASON="new upstream commit"
+          else
+            SHOULD_BUILD="false"
+            REASON="no upstream update"
+          fi
+
+          {
+            echo "upstream_commit=$UPSTREAM_COMMIT"
+            echo "last_commit=$LAST_COMMIT"
+            echo "should_build=$SHOULD_BUILD"
+            echo "reason=$REASON"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### ZWRT Upstream Poll"
+            echo "- Upstream: \`$UPSTREAM_COMMIT\`"
+            echo "- Last successful: \`${LAST_COMMIT:-none}\`"
+            echo "- Active builds: $ACTIVE_RUNS"
+            echo "- Decision: **$SHOULD_BUILD** ($REASON)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Trigger firmware build
+        if: steps.check.outputs.should_build == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "New upstream commit detected."
+          echo "Triggering F7005MV3 firmware build..."
+
+          gh workflow run build-zwrt.yml \
+            --repo "$GITHUB_REPOSITORY" \
+            --ref main \
+            -f force_build=true
+
+          echo "Build workflow dispatched successfully."
