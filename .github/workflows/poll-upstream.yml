@@ -4,7 +4,7 @@ name: Poll ZWRT Upstream
 on:
   workflow_dispatch:
   schedule:
-    - cron: '50 * * * *'
+    - cron: '07 * * * *'
 
 permissions:
   contents: read
