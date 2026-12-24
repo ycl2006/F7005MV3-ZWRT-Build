@@ -8,7 +8,7 @@ on:
         type: boolean
         default: false
   schedule:
-    - cron: '17 * * * *'
+     - cron: '13,43 * * * *'
 
 concurrency:
   group: f7005mv3-zwrt-build
