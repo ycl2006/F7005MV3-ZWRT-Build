@@ -18,7 +18,8 @@ jobs:
   poll:
     name: Check upstream and trigger build
     runs-on: ubuntu-24.04
-
+    timeout-minutes: 10
+    
     steps:
       - name: Check upstream commit
         id: check
