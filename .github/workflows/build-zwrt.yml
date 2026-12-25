@@ -509,6 +509,9 @@ jobs:
             htop \
             curl \
             nano
+            nano \
+            fwupdate \
+            luci-app-fwupdate
           do
             if ! grep -Eq "^[[:space:]]*config PACKAGE_${pkg}[[:space:]]*\$" tmp/.config-package.in; then
               echo "ERROR: Package is not registered: $pkg"
