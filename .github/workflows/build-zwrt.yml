@@ -972,6 +972,7 @@ jobs:
 
           echo "===== Read actual firmware revision ====="
           REVISION=""
+          echo "REVISION=$REVISION" >> "$GITHUB_ENV"
           UPSTREAM_COMMIT="$(cat zwrt-commit.txt)"
 
           while IFS= read -r RELEASE_FILE; do
@@ -1048,6 +1049,7 @@ jobs:
         if: success()
         env:
           GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ env.REVISION }}
         shell: bash
         run: |
           set -euo pipefail
@@ -1090,7 +1092,7 @@ jobs:
             "$SYSUPGRADE" \
             "$INITRAMFS" \
             "$SHA256SUMS" \
-            --title "ZWRT-F7005MV3 (${SHORT_COMMIT})" \
+            --title "F7005MV3-${REVISION}" \
             --notes-file "$NOTES_FILE"
 
       # 23. 保存成功编译的上游 Commit
