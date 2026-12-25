@@ -1,1 +1,1 @@
-30 4 1,15 * * sleep 60 && /sbin/reboot
+30 4 1,16 * * sleep 60 && /sbin/reboot
