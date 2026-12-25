@@ -201,10 +201,14 @@ jobs:
           restore-keys: |
             zwrt-f7005-ccache-${{ runner.os }}-
 
+
+
+
       # 06. 下载 ZWRT 源码
       - name: 06 - Clone ZWRT next
         env:
           ZWRT_COMMIT: ${{ needs.check-upstream.outputs.commit }}
+        shell: bash
         run: |
           set -euo pipefail
 
@@ -213,10 +217,60 @@ jobs:
             https://github.com/fxfall/ZWRT.git zwrt
 
           cd zwrt
-          git fetch --depth=1 origin "$ZWRT_COMMIT"
-          git checkout --detach FETCH_HEAD
 
+          # 获取 next 分支完整历史及远程跟踪分支
+          git fetch --no-tags origin \
+            +refs/heads/next:refs/remotes/origin/next
+
+          # 创建本地 next 分支，指向本次指定的上游提交
+          git checkout -B next "$ZWRT_COMMIT"
+
+          # 设置 origin/next 为上游跟踪分支
+          git branch --set-upstream-to=origin/next next
+
+          # 验证提交一致性
+          ACTUAL_COMMIT="$(git rev-parse HEAD)"
+          if [ "$ACTUAL_COMMIT" != "$ZWRT_COMMIT" ]; then
+            echo "ERROR: Upstream commit mismatch"
+            echo "Expected: $ZWRT_COMMIT"
+            echo "Actual:   $ACTUAL_COMMIT"
+            exit 1
+          fi
+
+          # 验证完整历史
+          echo "===== Git repository status ====="
+          git rev-parse --is-shallow-repository
+
+          if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+            echo "ERROR: ZWRT repository is still shallow."
+            exit 1
+          fi
+
+          # 记录上游提交
           git rev-parse HEAD | tee ../zwrt-commit.txt
+
+          # 检查版本基准提交是否存在
+          echo "===== Check REBOOT base commit ====="
+          REBOOT=ee53a240ac902dc83209008a2671e7fdcf55957a
+          git cat-file -e "$REBOOT^{commit}"
+
+          # 检查 version 文件
+          echo "===== Check version file ====="
+          if [ -f version ]; then
+            echo "Found version file:"
+            cat version
+          else
+            echo "No version file found."
+          fi
+
+          # 显示 getver.sh 使用的提交计数
+          echo "===== ZWRT revision commit count ====="
+          git rev-list --count "$REBOOT..HEAD"
+
+          # 显示 ZWRT 原生版本
+          echo "===== Native ZWRT revision ====="
+          bash scripts/getver.sh
+
 
       # 07. 准备自定义文件
       - name: 07 - Prepare custom firmware files
