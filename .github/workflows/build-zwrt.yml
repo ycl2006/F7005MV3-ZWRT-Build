@@ -1019,7 +1019,7 @@ jobs:
           echo "Upstream commit: $UPSTREAM_COMMIT"
           echo "Firmware revision: $REVISION"
 
-          SYSUPGRADE="zwrt-zte-zx279133-zte_f7005mv3-squashfs-sysupgrade-${REVISION}.bin"
+          SYSUPGRADE="ZWRT-ZTE-ZXHN-F7005MV3-squashfs-sysupgrade-${REVISION}.bin"
 
           cp "$SOURCE/$SYSUPGRADE_SOURCE" "firmware/$SYSUPGRADE"
           cp "$SOURCE/$INITRAMFS_SOURCE" "firmware/$INITRAMFS_SOURCE"
