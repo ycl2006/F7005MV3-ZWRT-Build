@@ -824,8 +824,7 @@ jobs:
           echo "===== 10. Final configuration summary ====="
           cp .config .config.final
 
-          grep -E '^CONFIG_TARGET_|^CONFIG_PACKAGE_(fwupdate|luci-app-fwupdate|luci-theme-|luci-i18n-.*theme|luci-app-ttyd|luci-app-upnp|luci-app-wol|luci-app-zte-iptv|luci-app-flowproxy|firewall4|iperf3|tcpdump|htop|curl|nano|rsync)' \
-            .config || true
+          grep -E '^CONFIG_TARGET_|^CONFIG_PACKAGE_.*=y$' .config || true
 
           echo "======================================"
           echo "F7005MV3 CONFIGURATION VERIFIED"
