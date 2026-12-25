@@ -290,8 +290,7 @@ jobs:
 
           echo "===== Install weekly reboot CRON entry ====="
           CRON_FILE="files/etc/crontabs/root"
-          CRON_ENTRY='0 5 * * 1 sleep 120 && /sbin/reboot'
-
+          
           mkdir -p "$(dirname "$CRON_FILE")"
           touch "$CRON_FILE"
 
