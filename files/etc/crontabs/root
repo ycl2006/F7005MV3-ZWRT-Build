@@ -1,1 +1,1 @@
-0 5 * * 1 sleep 120 && /sbin/reboot
+30 4 * * 1 sleep 120 && /sbin/reboot
