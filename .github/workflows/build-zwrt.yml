@@ -508,7 +508,6 @@ jobs:
             tcpdump \
             htop \
             curl \
-            nano
             nano \
             fwupdate \
             luci-app-fwupdate
