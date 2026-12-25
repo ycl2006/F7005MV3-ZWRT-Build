@@ -347,12 +347,31 @@ jobs:
           echo "File: $FEEDS_FILE"
           grep -n 'vantage' "$FEEDS_FILE"
 
+     
       # 11. 更新和安装软件源（含兜底定位）
       - name: 11 - Update and install feeds
         working-directory: zwrt
         shell: bash
         run: |
           set -euo pipefail
+
+          echo "===== Fix Vantage APK repository ====="
+          python3 - <<'PY'
+          from pathlib import Path
+
+          p = Path("include/feeds.mk")
+          s = p.read_text()
+
+          old = "%U/packages/%A/$(feed)/packages.adb"
+          new = "$(if $(filter vantage,$(feed)),https://anothadev.github.io/luci-theme-vantage/25.12/packages.adb,%U/packages/%A/$(feed)/packages.adb)"
+
+          if s.count(old) != 1:
+              raise SystemExit("ERROR: Cannot uniquely locate APK feed rule")
+
+          p.write_text(s.replace(old, new, 1))
+          print("Vantage repository rule updated")
+
+          PY
 
           echo "===== Update all feeds ====="
           ./scripts/feeds update -a
@@ -379,7 +398,22 @@ jobs:
           test -s feeds/vantage/luci-theme-vantage/po/zh_Hans/vantage-theme.po
 
           echo "Vantage feed installation successful."
+          
+          echo "===== Install Vantage APK signing key ====="
 
+          KEY_TMP="$(mktemp)"
+
+          wget -qO "$KEY_TMP" \
+            https://anothadev.github.io/luci-theme-vantage/vantage-signing.pem
+
+          echo "c8a6c83eeb49ca2407932fb5e95785776128cef87db75ebaea0fe4171eee2157  $KEY_TMP" | sha256sum -c -
+
+          mkdir -p files/etc/apk/keys
+          install -m 0644 "$KEY_TMP" files/etc/apk/keys/vantage-signing.pem
+
+          rm -f "$KEY_TMP"
+
+          echo "Vantage signing key installed successfully."
       # 12. 替换默认 LuCI 主题依赖为 Vantage
       - name: 12 - Replace default LuCI theme dependency
         working-directory: zwrt
