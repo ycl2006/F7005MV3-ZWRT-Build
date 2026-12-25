@@ -509,7 +509,6 @@ jobs:
             htop \
             curl \
             nano \
-            fwupdate \
             luci-app-fwupdate
           do
             if ! grep -Eq "^[[:space:]]*config PACKAGE_${pkg}[[:space:]]*\$" tmp/.config-package.in; then
