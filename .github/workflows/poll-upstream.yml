@@ -3,6 +3,13 @@ name: Poll ZWRT Upstream
 
 on:
   workflow_dispatch:
+    inputs:
+      force_build:
+        description: 'Force firmware build'
+        required: true
+        type: boolean
+        default: true
+
   schedule:
     - cron: '20 * * * *'
 
@@ -19,7 +26,7 @@ jobs:
     name: Check upstream and trigger build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    
+
     steps:
       - name: Check upstream commit
         id: check
@@ -35,6 +42,7 @@ jobs:
           echo "===== 1. Get upstream commit ====="
 
           UPSTREAM_COMMIT=""
+
           for attempt in 1 2 3; do
             UPSTREAM_COMMIT="$(
               git ls-remote https://github.com/fxfall/ZWRT.git refs/heads/next \
@@ -91,9 +99,15 @@ jobs:
           if [[ "$ACTIVE_RUNS" -gt 0 ]]; then
             SHOULD_BUILD="false"
             REASON="build already running or queued"
+
+          elif [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            SHOULD_BUILD="true"
+            REASON="manual force build"
+
           elif [[ "$UPSTREAM_COMMIT" != "$LAST_COMMIT" ]]; then
             SHOULD_BUILD="true"
             REASON="new upstream commit"
+
           else
             SHOULD_BUILD="false"
             REASON="no upstream update"
@@ -108,13 +122,13 @@ jobs:
 
           {
             echo "### ZWRT Upstream Poll"
+            echo "- Trigger: $GITHUB_EVENT_NAME"
             echo "- Upstream: \`$UPSTREAM_COMMIT\`"
             echo "- Last successful: \`${LAST_COMMIT:-none}\`"
             echo "- Active builds: $ACTIVE_RUNS"
             echo "- Decision: **$SHOULD_BUILD** ($REASON)"
           } >> "$GITHUB_STEP_SUMMARY"
 
-      
       - name: Trigger firmware build
         if: steps.check.outputs.should_build == 'true'
         env:
@@ -129,9 +143,8 @@ jobs:
             exit 1
           fi
 
-          echo "New upstream commit detected."
-          echo "Pinned commit: $UPSTREAM_COMMIT"
-          echo "Triggering F7005MV3 firmware build..."
+          echo "New build requested."
+          echo "Pinned upstream commit: $UPSTREAM_COMMIT"
 
           gh workflow run build-zwrt.yml \
             --repo "$GITHUB_REPOSITORY" \
