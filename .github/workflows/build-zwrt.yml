@@ -290,27 +290,22 @@ jobs:
 
           echo "===== Install weekly reboot CRON entry ====="
           CRON_FILE="files/etc/crontabs/root"
-          CRON_ENTRY='30 4 1,16 * * sleep 60 && /sbin/reboot'
-
-          
-          mkdir -p "$(dirname "$CRON_FILE")"
-          touch "$CRON_FILE"
+          test -s "$CRON_FILE"
 
           TEMP_CRON="$(mktemp)"
-          grep -Fvx "$CRON_ENTRY" "$CRON_FILE" > "$TEMP_CRON" || true
-          printf '%s\n' "$CRON_ENTRY" >> "$TEMP_CRON"
+          trap 'rm -f "$TEMP_CRON"' EXIT
+          sed 's/\r$//' "$CRON_FILE" > "$TEMP_CRON"
           install -m 600 "$TEMP_CRON" "$CRON_FILE"
-          rm -f "$TEMP_CRON"
 
           echo "===== Verify weekly reboot CRON ====="
-          grep -Fxq "$CRON_ENTRY" "$CRON_FILE"
-          test "$(grep -Fxc "$CRON_ENTRY" "$CRON_FILE")" -eq 1
+          test -s "$CRON_FILE"
+          grep -q '/sbin/reboot' "$CRON_FILE"
           echo "Weekly reboot CRON verified."
 
           echo "===== Custom files ====="
           find files -type f -print | sort
           echo "Custom files verified."
-
+          
       # 08. 准备下载缓存目录
       - name: 08 - Prepare download cache
         run: mkdir -p zwrt/dl
