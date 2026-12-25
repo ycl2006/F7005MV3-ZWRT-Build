@@ -972,7 +972,6 @@ jobs:
 
           echo "===== Read actual firmware revision ====="
           REVISION=""
-          echo "REVISION=$REVISION" >> "$GITHUB_ENV"
           UPSTREAM_COMMIT="$(cat zwrt-commit.txt)"
 
           while IFS= read -r RELEASE_FILE; do
@@ -1007,6 +1006,7 @@ jobs:
             echo "ERROR: Cannot find firmware DISTRIB_REVISION"
             exit 1
           fi
+          echo "REVISION=$REVISION" >> "$GITHUB_ENV"
 
           REVISION_HASH="${REVISION##*-}"
           if [[ "$UPSTREAM_COMMIT" != "$REVISION_HASH"* ]]; then
@@ -1049,7 +1049,6 @@ jobs:
         if: success()
         env:
           GH_TOKEN: ${{ github.token }}
-          REVISION: ${{ env.REVISION }}
         shell: bash
         run: |
           set -euo pipefail
