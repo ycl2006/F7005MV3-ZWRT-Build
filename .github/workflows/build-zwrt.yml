@@ -799,7 +799,9 @@ jobs:
             tcpdump \
             htop \
             curl \
-            nano
+            nano \
+            fwupdate \
+            luci-app-fwupdate
           do
             if grep -Fqx "CONFIG_PACKAGE_${pkg}=y" .config; then
               echo "OK: $pkg"
@@ -820,7 +822,7 @@ jobs:
           echo "===== 10. Final configuration summary ====="
           cp .config .config.final
 
-          grep -E '^CONFIG_TARGET_|^CONFIG_PACKAGE_(luci-theme-|luci-i18n-.*theme|luci-app-ttyd|luci-app-upnp|luci-app-wol|luci-app-zte-iptv|luci-app-flowproxy|firewall4|iperf3|tcpdump|htop|curl|nano)' \
+          grep -E '^CONFIG_TARGET_|^CONFIG_PACKAGE_(fwupdate|luci-app-fwupdate|luci-theme-|luci-i18n-.*theme|luci-app-ttyd|luci-app-upnp|luci-app-wol|luci-app-zte-iptv|luci-app-flowproxy|firewall4|iperf3|tcpdump|htop|curl|nano|rsync)' \
             .config || true
 
           echo "======================================"
