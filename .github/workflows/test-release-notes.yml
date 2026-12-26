@@ -1,0 +1,99 @@
+
+name: Test Release Notes
+
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_commit:
+        description: "ZWRT upstream commit SHA"
+        required: true
+        type: string
+        default: "f12059ad47530a5c5143e840709e780cfb5a37b4"
+
+permissions:
+  contents: read
+
+jobs:
+  test-release-notes:
+    name: Test upstream release notes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout upstream commit
+        uses: actions/checkout@v6.0.3
+        with:
+          repository: fxfall/ZWRT
+          ref: ${{ inputs.upstream_commit }}
+          fetch-depth: 1
+          path: zwrt
+
+      - name: Generate release notes preview
+        shell: bash
+        env:
+          UPSTREAM_COMMIT: ${{ inputs.upstream_commit }}
+        run: |
+          set -euo pipefail
+
+          if [[ ! "$UPSTREAM_COMMIT" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+            echo "ERROR: Invalid upstream commit SHA"
+            exit 1
+          fi
+
+          cd zwrt
+
+          ACTUAL_COMMIT="$(git rev-parse HEAD)"
+
+          if [ "$ACTUAL_COMMIT" != "$UPSTREAM_COMMIT" ]; then
+            echo "ERROR: Checked out commit does not match input"
+            exit 1
+          fi
+
+          SHORT_COMMIT="$(git rev-parse --short HEAD)"
+          UPSTREAM_SUBJECT="$(git show -s --format='%s' HEAD)"
+          UPSTREAM_BODY="$(git show -s --format='%b' HEAD)"
+          UPSTREAM_URL="https://github.com/fxfall/ZWRT/commit/${ACTUAL_COMMIT}"
+
+          NOTES_FILE="$GITHUB_WORKSPACE/release-notes-preview.md"
+
+          cat > "$NOTES_FILE" <<EOF
+          ## F7005MV3 ZWRT Firmware
+
+          F7005MV3 ZWRT 自动编译固件。
+
+          ### Upstream Updates
+
+          **${UPSTREAM_SUBJECT}**
+
+          EOF
+
+          if [ -n "$UPSTREAM_BODY" ]; then
+            printf '%s\n\n' "$UPSTREAM_BODY" >> "$NOTES_FILE"
+          fi
+
+          cat >> "$NOTES_FILE" <<EOF
+          **Upstream Commit:** [${SHORT_COMMIT}](${UPSTREAM_URL})
+
+          **Build Run:** TEST
+
+          ---
+
+          ### Firmware Downloads
+
+          - Sysupgrade firmware
+          - Initramfs firmware
+          - SHA256 checksums
+          EOF
+
+          echo "===== Release Notes Preview ====="
+          cat "$NOTES_FILE"
+
+          {
+            echo "## Release Notes Preview"
+            echo
+            cat "$NOTES_FILE"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "===== TEST PASSED ====="
+          echo "Commit: $ACTUAL_COMMIT"
+          echo "Subject: $UPSTREAM_SUBJECT"
