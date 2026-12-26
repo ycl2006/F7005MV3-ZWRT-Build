@@ -1151,7 +1151,7 @@ jobs:
           cat > "$NOTES_FILE" <<EOF
           ## F7005MV3 ZWRT Firmware
 
-          F7005MV3 ZWRT 自动编译固件。
+          F7005MV3 ZWRT 自动编译固件，刷机请清理配置确保正常运行。
 
           ### Upstream Updates
 
