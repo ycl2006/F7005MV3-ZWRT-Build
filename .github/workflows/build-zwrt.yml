@@ -1075,6 +1075,7 @@ jobs:
           if-no-files-found: error
 
 
+
       # 22. 发布 GitHub Release（自动引用上游更新简介）
       - name: 22 - Publish firmware release
         if: success()
@@ -1089,10 +1090,26 @@ jobs:
           UPSTREAM_COMMIT="$(tr -d '[:space:]' < zwrt-commit.txt)"
           TAG="zwrt-$(date -u +%Y%m%d-%H%M)-run${GITHUB_RUN_NUMBER}"
 
+          echo "===== Verify upstream commit ====="
+
           if [[ ! "$UPSTREAM_COMMIT" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
             echo "ERROR: Invalid upstream commit SHA"
             exit 1
           fi
+
+          ACTUAL_COMMIT="$(git -C zwrt rev-parse HEAD)"
+
+          if [ "$ACTUAL_COMMIT" != "$UPSTREAM_COMMIT" ]; then
+            echo "ERROR: Upstream commit does not match build source"
+            echo "Expected: $UPSTREAM_COMMIT"
+            echo "Actual:   $ACTUAL_COMMIT"
+            exit 1
+          fi
+
+          echo "SUCCESS: Build source matches upstream commit."
+          echo "Commit: $UPSTREAM_COMMIT"
+
+          echo "===== Check firmware files ====="
 
           mapfile -t SYSUPGRADE_FILES < <(
             find "$DIR" -maxdepth 1 -type f \
@@ -1113,6 +1130,8 @@ jobs:
           test -s "$SYSUPGRADE"
           test -s "$INITRAMFS"
           test -s "$SHA256SUMS"
+
+          echo "SUCCESS: All firmware files verified."
 
           echo "===== Read upstream commit information ====="
 
@@ -1161,12 +1180,17 @@ jobs:
           echo "===== Release notes preview ====="
           cat "$NOTES_FILE"
 
+          echo "===== Publish GitHub Release ====="
+
           gh release create "$TAG" \
             "$SYSUPGRADE" \
             "$INITRAMFS" \
             "$SHA256SUMS" \
             --title "F7005MV3-${REVISION}" \
             --notes-file "$NOTES_FILE"
+
+          echo "SUCCESS: GitHub Release published."
+
 
       # 23. 保存成功编译的上游 Commit
       - name: 23 - Save successful upstream commit
