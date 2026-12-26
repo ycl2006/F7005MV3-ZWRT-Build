@@ -1074,7 +1074,8 @@ jobs:
           retention-days: 90
           if-no-files-found: error
 
-      # 22. 发布 GitHub Release
+
+      # 22. 发布 GitHub Release（自动引用上游更新简介）
       - name: 22 - Publish firmware release
         if: success()
         env:
@@ -1085,7 +1086,13 @@ jobs:
 
           DIR="firmware"
           SHORT_COMMIT="${{ needs.check-upstream.outputs.short_commit }}"
+          UPSTREAM_COMMIT="$(tr -d '[:space:]' < zwrt-commit.txt)"
           TAG="zwrt-$(date -u +%Y%m%d-%H%M)-run${GITHUB_RUN_NUMBER}"
+
+          if [[ ! "$UPSTREAM_COMMIT" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; then
+            echo "ERROR: Invalid upstream commit SHA"
+            exit 1
+          fi
 
           mapfile -t SYSUPGRADE_FILES < <(
             find "$DIR" -maxdepth 1 -type f \
@@ -1107,15 +1114,52 @@ jobs:
           test -s "$INITRAMFS"
           test -s "$SHA256SUMS"
 
+          echo "===== Read upstream commit information ====="
+
+          UPSTREAM_SUBJECT="$(
+            git -C zwrt show -s --format='%s' "$UPSTREAM_COMMIT"
+          )"
+
+          UPSTREAM_BODY="$(
+            git -C zwrt show -s --format='%b' "$UPSTREAM_COMMIT"
+          )"
+
+          UPSTREAM_URL="https://github.com/fxfall/ZWRT/commit/${UPSTREAM_COMMIT}"
+
           NOTES_FILE="$(mktemp)"
           trap 'rm -f "$NOTES_FILE"' EXIT
 
           cat > "$NOTES_FILE" <<EOF
+          ## F7005MV3 ZWRT Firmware
+
           F7005MV3 ZWRT 自动编译固件。
 
-          Upstream commit: $(cat zwrt-commit.txt)
-          Build run: ${GITHUB_RUN_NUMBER}
+          ### Upstream Updates
+
+          **${UPSTREAM_SUBJECT}**
+
           EOF
+
+          if [ -n "$UPSTREAM_BODY" ]; then
+            printf '%s\n\n' "$UPSTREAM_BODY" >> "$NOTES_FILE"
+          fi
+
+          cat >> "$NOTES_FILE" <<EOF
+          **Upstream Commit:** [${SHORT_COMMIT}](${UPSTREAM_URL})
+
+          **Build Run:** ${GITHUB_RUN_NUMBER}
+
+          ---
+
+          ### Firmware Downloads
+
+          - Sysupgrade firmware
+          - Initramfs firmware
+          - SHA256 checksums
+          EOF
+
+          echo "===== Release notes preview ====="
+          cat "$NOTES_FILE"
 
           gh release create "$TAG" \
             "$SYSUPGRADE" \
